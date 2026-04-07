@@ -1,0 +1,1091 @@
+# -*- coding: utf-8 -*-
+"""
+Phone Crawler - Unified Backend (Vinaphone + Mobifone + Simthanglong)
+Port: 8080
+"""
+
+from flask import Flask, render_template, request, jsonify, send_file
+from flask_cors import CORS
+import pandas as pd
+import time
+from datetime import datetime
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import (
+    NoSuchElementException, TimeoutException,
+    ElementNotInteractableException, StaleElementReferenceException,
+    WebDriverException
+)
+from webdriver_manager.chrome import ChromeDriverManager
+import os
+import threading
+import random
+import re as _re
+import queue
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+app = Flask(__name__)
+CORS(app)
+
+# ─── Directories ───────────────────────────────────────────────────────────────
+UPLOAD_DIR = os.path.join(os.path.dirname(__file__), 'uploads')
+RESULTS_DIR = os.path.join(os.path.dirname(__file__), 'results')
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(RESULTS_DIR, exist_ok=True)
+
+# ─── Per-source state & locks ──────────────────────────────────────────────────
+SOURCES = ('vinaphone', 'mobifone', 'simthanglong')
+
+def _make_state():
+    return {
+        'is_running': False,
+        'stop_requested': False,
+        'progress': 0,
+        'total': 0,
+        'current_pattern': '',
+        'found_count': 0,
+        'logs': [],
+        'log_sequence': 0,
+        'results': [],
+        'error': None,
+    }
+
+crawl_states = {s: _make_state() for s in SOURCES}
+crawl_locks  = {s: threading.Lock() for s in SOURCES}
+
+# ─── ChromeDriver cache ────────────────────────────────────────────────────────
+cached_driver_path = None
+driver_path_lock = threading.Lock()
+
+def get_driver_path():
+    global cached_driver_path
+    with driver_path_lock:
+        if cached_driver_path is None:
+            cached_driver_path = ChromeDriverManager().install()
+        return cached_driver_path
+
+# ─── Helpers ───────────────────────────────────────────────────────────────────
+def add_log(source, message):
+    timestamp = datetime.now().strftime("%H:%M:%S")
+    lock  = crawl_locks[source]
+    state = crawl_states[source]
+    with lock:
+        state['logs'].append(f"[{timestamp}] {message}")
+        state['log_sequence'] += 1
+        if len(state['logs']) > 150:
+            state['logs'] = state['logs'][-150:]
+
+
+def _valid_source(source):
+    return source in SOURCES
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  VINAPHONE CRAWLER
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Selectors
+SEL_INPUT          = "div#inapp-popup input"
+SEL_PLAN_COMBOBOX  = "div#inapp-popup button[role='combobox'][data-slot='select-trigger']"
+PLAN_TYPE_VALUES   = {"Trả trước": "21", "Trả sau": "20"}
+SEL_PREFIX_BTN     = "div#inapp-popup div:nth-child(2) > div > div > button[type='button']"
+SEL_PHONE_GRID     = "div#inapp-popup div[class*='grid-cols'] button"
+SEL_NEXT_PAGE      = (
+    r"#inapp-popup > div > div.w-full.max-w-\[1200px\].mx-auto > div.gap-6 > "
+    r"div.w-full.sm\:max-w-\[758px\].max-w-\[359px\].mx-auto.bg-white"
+    r".rounded-\[20px\].sm\:rounded-\[30px\].shadow-sm.p-4.sm\:p-6.md\:p-8.mb-7 > "
+    r"div.space-y-3.sm\:space-y-4 > div.flex.justify-center.mt-6.sm\:mt-10 > "
+    r"div > button:last-child"
+)
+PREFIX_TRA_SAU_ONLY   = {"091"}
+VINAPHONE_PREFIX_ORDER = ["091", "094", "088", "081", "082", "083", "084", "085"]
+
+
+def _vina_create_driver():
+    opts = Options()
+    opts.add_argument("--headless=new")
+    opts.add_argument("--disable-gpu")
+    opts.add_argument("--window-size=1920,1080")
+    opts.add_argument("--no-sandbox")
+    opts.add_argument("--disable-dev-shm-usage")
+    opts.add_argument("--disable-blink-features=AutomationControlled")
+    opts.add_argument("--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
+    service = Service(get_driver_path())
+    return webdriver.Chrome(service=service, options=opts)
+
+
+def _vina_extract_phones(driver):
+    phones = []
+    try:
+        btns = driver.find_elements(By.CSS_SELECTOR, SEL_PHONE_GRID)
+        for btn in btns:
+            raw = btn.text.strip().split('\n')[0]
+            cleaned = _re.sub(r'[\s.\-]', '', raw)
+            if _re.match(r'^0\d{9}$', cleaned):
+                phones.append(cleaned)
+    except Exception as e:
+        add_log('vinaphone', f"  [extract] {str(e)[:80]}")
+    return phones
+
+
+def _vina_click_plan_type(driver, wait, plan_label):
+    from selenium.webdriver.common.keys import Keys
+    target_value = PLAN_TYPE_VALUES.get(plan_label, "")
+    add_log('vinaphone', f"  [plan] Mục tiêu: '{plan_label}' (value='{target_value}')")
+    try:
+        combos = driver.find_elements(By.CSS_SELECTOR, SEL_PLAN_COMBOBOX)
+        plan_combo = None
+        for c in combos:
+            v = c.get_attribute("value") or ""
+            if v in ("20", "21"):
+                plan_combo = c
+                break
+        if plan_combo is None:
+            for c in combos:
+                if "trả" in c.text.strip().lower():
+                    plan_combo = c
+                    break
+        if plan_combo is None:
+            add_log('vinaphone', "  [plan] ❌ Không tìm được combobox loại hình")
+            return False
+        current_val = plan_combo.get_attribute("value") or ""
+        if current_val == target_value:
+            add_log('vinaphone', f"  [plan] ✅ Đã sẵn sàng '{plan_label}'")
+            return True
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", plan_combo)
+        time.sleep(0.2)
+        driver.execute_script("arguments[0].click();", plan_combo)
+        time.sleep(0.8 + random.uniform(0, 0.2))
+        opts = driver.find_elements(By.CSS_SELECTOR, "[role='listbox'] [role='option']")
+        if not opts:
+            opts = driver.find_elements(By.CSS_SELECTOR, "[role='option']")
+        for opt in opts:
+            opt_val  = opt.get_attribute("data-value") or ""
+            opt_text = opt.text.strip()
+            if opt_val == target_value or plan_label in opt_text:
+                driver.execute_script("arguments[0].click();", opt)
+                time.sleep(0.8)
+                add_log('vinaphone', f"  [plan] ✅ Đã chọn '{opt_text}'")
+                return True
+        add_log('vinaphone', f"  [plan] ❌ Không tìm thấy option '{plan_label}'")
+        try:
+            driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.ESCAPE)
+        except Exception:
+            pass
+        return False
+    except Exception as e:
+        add_log('vinaphone', f"  [plan] ❌ Lỗi: {str(e)[:100]}")
+        return False
+
+
+def _vina_select_prefix(driver, wait, prefix_name):
+    from selenium.webdriver.common.keys import Keys
+    try:
+        combo_btn = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, SEL_PREFIX_BTN)))
+        driver.execute_script("arguments[0].click();", combo_btn)
+        try:
+            wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[role='listbox']")))
+        except TimeoutException:
+            pass
+        time.sleep(0.5 + random.uniform(0, 0.2))
+        opts = driver.find_elements(By.CSS_SELECTOR, "[role='listbox'] [role='option']")
+        if not opts:
+            opts = driver.find_elements(By.CSS_SELECTOR, "[role='option']")
+        for opt in opts:
+            if opt.text.strip() == prefix_name:
+                driver.execute_script("arguments[0].click();", opt)
+                time.sleep(0.6)
+                add_log('vinaphone', f"  [2] Đã chọn đầu số: {prefix_name}")
+                return True
+        try:
+            opt = driver.find_element(
+                By.XPATH,
+                f"//*[@role='listbox']//*[@role='option' and normalize-space(text())='{prefix_name}']"
+            )
+            driver.execute_script("arguments[0].click();", opt)
+            time.sleep(0.6)
+            return True
+        except NoSuchElementException:
+            pass
+        try:
+            driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.ESCAPE)
+        except Exception:
+            pass
+        return False
+    except (TimeoutException, NoSuchElementException):
+        return False
+
+
+def _vina_verify_badge(driver, prefix_name, plan_label):
+    try:
+        badges_els = driver.find_elements(By.CSS_SELECTOR, "div#inapp-popup div.flex.flex-wrap.gap-2 > div")
+        badge_texts = [b.text.strip() for b in badges_els]
+        badge_plan = ""; badge_prefix_val = ""
+        for txt in badge_texts:
+            tl = txt.lower()
+            if "trả" in tl:
+                badge_plan = txt
+            elif any(p in txt for p in ["08", "09", "07"]):
+                badge_prefix_val = txt
+        if not badge_plan and badge_texts:
+            badge_plan = badge_texts[0]
+        if not badge_prefix_val and len(badge_texts) >= 2:
+            badge_prefix_val = badge_texts[1]
+        ok = True
+        if plan_label not in badge_plan and badge_plan not in plan_label:
+            ok = False
+        if prefix_name not in badge_prefix_val and badge_prefix_val not in prefix_name:
+            ok = False
+        return ok
+    except Exception:
+        return True
+
+
+def _vina_apply_plan_retry(driver, wait, plan_label, prefix_name, max_retries=3):
+    for attempt in range(1, max_retries + 1):
+        if not _vina_click_plan_type(driver, wait, plan_label):
+            time.sleep(0.5)
+            continue
+        time.sleep(0.5)
+        if _vina_verify_badge(driver, prefix_name, plan_label):
+            return True
+        time.sleep(0.8)
+    return False
+
+
+def _vina_input_and_search(driver, wait, pattern):
+    from selenium.webdriver.common.keys import Keys
+    from selenium.common.exceptions import ElementClickInterceptedException
+    try:
+        try:
+            driver.find_element(By.TAG_NAME, 'body').send_keys(Keys.ESCAPE)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        inp = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, SEL_INPUT)))
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", inp)
+        time.sleep(0.3)
+        driver.execute_script("arguments[0].click();", inp)
+        time.sleep(0.2)
+        inp.clear()
+        driver.execute_script("arguments[0].value = '';", inp)
+        inp.send_keys(str(pattern))
+        time.sleep(0.4 + random.uniform(0, 0.2))
+        inp.send_keys(Keys.RETURN)
+        add_log('vinaphone', f"  [4] Đã nhập & Enter: {pattern}")
+        try:
+            WebDriverWait(driver, 10).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, SEL_PHONE_GRID))
+            )
+        except TimeoutException:
+            add_log('vinaphone', "  [4] Grid chưa xuất hiện (có thể không có số)")
+        time.sleep(0.5)
+        return True
+    except Exception as e:
+        add_log('vinaphone', f"  [4] Lỗi ô tìm kiếm: {str(e)[:80]}")
+        return False
+
+
+def _vina_find_next_page(driver):
+    def _is_disabled(btn):
+        return (
+            btn.get_attribute("disabled") is not None
+            or btn.get_attribute("aria-disabled") == "true"
+            or "disabled" in (btn.get_attribute("class") or "")
+            or "opacity-50" in (btn.get_attribute("class") or "")
+            or "cursor-not-allowed" in (btn.get_attribute("class") or "")
+        )
+    css_list = [
+        ("CSS_COMPLEX",  SEL_NEXT_PAGE),
+        ("CSS_ARIA",     "button[aria-label*='next' i], button[aria-label*='tiếp' i]"),
+    ]
+    xpath_list = [
+        ("XPATH_ICON",
+         "//div[@id='inapp-popup']//button["
+         "normalize-space(.)='›' or normalize-space(.)='»' "
+         "or normalize-space(.)='>' or normalize-space(.)='→'"
+         "]"),
+        ("XPATH_LAST",
+         "//div[@id='inapp-popup']//*[count(.//button)>=3]//button[last()]"),
+    ]
+    for name, sel in css_list:
+        try:
+            btn = driver.find_element(By.CSS_SELECTOR, sel)
+            return btn, _is_disabled(btn), name
+        except NoSuchElementException:
+            continue
+    for name, xpath in xpath_list:
+        try:
+            btn = driver.find_element(By.XPATH, xpath)
+            return btn, _is_disabled(btn), name
+        except NoSuchElementException:
+            continue
+    return None, None, None
+
+
+def _vina_collect_all_pages(driver):
+    page_num = 0; all_phones = []; max_pages = 100
+    prev_set = None; stuck = 0; MAX_STUCK = 3; PAGE_WAIT = 6
+    while page_num < max_pages:
+        page_num += 1
+        try:
+            WebDriverWait(driver, PAGE_WAIT).until(
+                lambda d: len(d.find_elements(By.CSS_SELECTOR, SEL_PHONE_GRID)) > 0 or page_num > 1
+            )
+        except TimeoutException:
+            pass
+        time.sleep(0.5 + random.uniform(0, 0.2))
+        page_phones = _vina_extract_phones(driver)
+        page_set = frozenset(page_phones)
+        if page_phones and page_set == prev_set:
+            stuck += 1
+            if stuck >= MAX_STUCK:
+                add_log('vinaphone', f"  Pagination stuck – dừng tại trang {page_num}")
+                break
+        else:
+            stuck = 0; prev_set = page_set
+        new_in_run = [p for p in page_phones if p not in all_phones]
+        all_phones.extend(new_in_run)
+        add_log('vinaphone', f"  Trang {page_num}: {len(new_in_run)} mới / {len(page_phones)} tổng")
+        if not page_phones:
+            break
+        next_btn, is_disabled, via = _vina_find_next_page(driver)
+        if next_btn is None:
+            break
+        if is_disabled:
+            add_log('vinaphone', f"  Trang cuối: {page_num}")
+            break
+        prev_first = page_phones[0] if page_phones else None
+        driver.execute_script("arguments[0].click();", next_btn)
+        if prev_first:
+            try:
+                WebDriverWait(driver, PAGE_WAIT).until(
+                    lambda d: (
+                        (els := d.find_elements(By.CSS_SELECTOR, SEL_PHONE_GRID))
+                        and len(els) > 0
+                        and els[0].text.strip().split('\n')[0].replace(' ', '') != prev_first
+                    )
+                )
+            except TimeoutException:
+                time.sleep(1.0)
+        else:
+            time.sleep(1.5)
+    return all_phones, page_num
+
+
+def _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans):
+    found_numbers = []; seen = set()
+    try:
+        for prefix_name in prefixes:
+            if prefix_name in PREFIX_TRA_SAU_ONLY:
+                active_plans = ["Trả sau"]
+            else:
+                active_plans = [p for p in ["Trả trước", "Trả sau"] if p in allowed_plans]
+            if not active_plans:
+                continue
+            for plan_label in active_plans:
+                try:
+                    add_log('vinaphone', f"▶ {pattern} / {prefix_name} / {plan_label}")
+                    driver.get("https://digishop.vnpt.vn/sim-so?tab=c320")
+                    time.sleep(2.5 + random.uniform(0, 0.8))
+                    if not _vina_select_prefix(driver, wait, prefix_name):
+                        continue
+                    time.sleep(0.6 + random.uniform(0, 0.2))
+                    if not _vina_apply_plan_retry(driver, wait, plan_label, prefix_name):
+                        continue
+                    if not _vina_input_and_search(driver, wait, pattern):
+                        continue
+                    phones, pages = _vina_collect_all_pages(driver)
+                    new_count = 0
+                    for ph in phones:
+                        if ph not in seen:
+                            seen.add(ph); found_numbers.append(ph); new_count += 1
+                    add_log('vinaphone', f"✓ {prefix_name}/{plan_label} & {pattern}: {new_count} số mới / {pages} trang")
+                except Exception as e:
+                    add_log('vinaphone', f"Lỗi {prefix_name}/{plan_label}: {str(e)[:120]}")
+    except Exception as e:
+        add_log('vinaphone', f"Lỗi chung: {str(e)[:120]}")
+    return found_numbers
+
+
+def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
+    source = 'vinaphone'
+    allowed_plans = plan_types if plan_types else ["Trả trước", "Trả sau"]
+    prefixes_sorted = [p for p in VINAPHONE_PREFIX_ORDER if p in prefixes]
+    prefixes_sorted += [p for p in prefixes if p not in VINAPHONE_PREFIX_ORDER]
+    prefixes = prefixes_sorted
+
+    state = crawl_states[source]; lock = crawl_locks[source]
+    with lock:
+        state.update(_make_state())
+        state['is_running'] = True
+        state['total'] = len(patterns)
+
+    add_log(source, f"Bắt đầu crawl {len(patterns)} patterns")
+    add_log(source, f"📶 Đầu số: {' → '.join(prefixes)}")
+    add_log(source, f"🎯 Loại hình: {', '.join(allowed_plans)}")
+
+    driver = None
+    try:
+        get_driver_path()
+        add_log(source, "ChromeDriver sẵn sàng!")
+        all_results = []; restart_counter = 0
+        for i, pattern in enumerate(patterns):
+            with lock:
+                if state['stop_requested']:
+                    add_log(source, "🛑 Đã dừng theo yêu cầu")
+                    break
+                state['progress'] = i + 1
+                state['current_pattern'] = pattern
+            add_log(source, f"[{i+1}/{len(patterns)}] Xử lý: {pattern}")
+            if restart_counter % 50 == 0 or driver is None:
+                if driver:
+                    try: driver.quit()
+                    except: pass
+                driver = _vina_create_driver()
+                wait = WebDriverWait(driver, 10)
+                add_log(source, "🌐 Trình duyệt sẵn sàng")
+            restart_counter += 1
+            try:
+                found = _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans)
+                seen_global = set(all_results)
+                for ph in found:
+                    if ph not in seen_global:
+                        seen_global.add(ph); all_results.append(ph)
+                with lock:
+                    state['found_count'] = len(all_results)
+                    state['results'] = list(all_results)
+            except Exception as e:
+                add_log(source, f"Lỗi pattern {pattern}: {str(e)}")
+        if all_results:
+            out = os.path.join(RESULTS_DIR, 'vinaphone_numbers.csv')
+            pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
+            add_log(source, f"Đã lưu {len(all_results)} số!")
+        add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
+    except Exception as e:
+        with lock: state['error'] = str(e)
+        add_log(source, f"LỖI: {str(e)}")
+    finally:
+        if driver:
+            try: driver.quit()
+            except: pass
+        with lock: state['is_running'] = False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  MOBIFONE CRAWLER
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _mobi_create_driver():
+    opts = Options()
+    opts.add_argument("--headless=new")
+    opts.add_argument("--disable-gpu")
+    opts.add_argument("--window-size=1920,1080")
+    opts.add_argument("--no-sandbox")
+    opts.add_argument("--disable-dev-shm-usage")
+    opts.add_argument("--disable-blink-features=AutomationControlled")
+    opts.add_argument(
+        "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+    )
+    service = Service(get_driver_path())
+    return webdriver.Chrome(service=service, options=opts)
+
+
+def run_crawl_mobifone(patterns):
+    source = 'mobifone'
+    from selenium.webdriver.common.keys import Keys
+
+    state = crawl_states[source]; lock = crawl_locks[source]
+    with lock:
+        state.update(_make_state())
+        state['is_running'] = True
+        state['total'] = len(patterns)
+
+    add_log(source, f"Bắt đầu crawl {len(patterns)} patterns từ Mobifone")
+
+    try:
+        get_driver_path()
+        add_log(source, "ChromeDriver sẵn sàng!")
+        all_results = []; restart_counter = 0; driver = None; wait = None
+
+        for i, pattern in enumerate(patterns):
+            with lock:
+                state['progress'] = i + 1
+                state['current_pattern'] = pattern
+            add_log(source, f"[{i+1}/{len(patterns)}] Xử lý pattern: {pattern}")
+
+            if restart_counter % 50 == 0 or driver is None:
+                if driver:
+                    try: driver.quit()
+                    except: pass
+                driver = _mobi_create_driver()
+                wait = WebDriverWait(driver, 15)
+                driver.get("https://chonso.mobifone.vn/so-dep")
+                time.sleep(4)
+                add_log(source, "Đã truy cập trang Mobifone")
+            restart_counter += 1
+
+            try:
+                search_box = wait.until(EC.presence_of_element_located(
+                    (By.CSS_SELECTOR, "div#nz-tabs-0-tab-0 input")
+                ))
+                search_box.clear()
+                search_box.send_keys(str(pattern))
+                time.sleep(0.5)
+                search_box.send_keys(Keys.RETURN)
+                time.sleep(3)
+                add_log(source, f"Đã nhập pattern: {pattern}")
+            except Exception as e:
+                add_log(source, f"Lỗi tìm kiếm: {str(e)[:100]}")
+                continue
+
+            numbers_found_current = 0
+            phone_numbers_seen = set()
+            MAX_PAGES = 100
+            try:
+                has_results = False
+                try:
+                    driver.find_element(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span")
+                    has_results = True
+                except NoSuchElementException:
+                    add_log(source, f"Không tìm thấy kết quả cho {pattern}")
+
+                if has_results:
+                    page_number = 1; previous_first = None; consecutive_same = 0
+                    while page_number <= MAX_PAGES:
+                        time.sleep(1)
+                        page_numbers = []; first_this_page = None
+                        for row in range(2, 12):
+                            try:
+                                sel = f"tr:nth-child({row}) > td:nth-child(1) > span"
+                                phone_cell = driver.find_element(By.CSS_SELECTOR, sel)
+                                extracted = phone_cell.text.strip()
+                                if not extracted: continue
+                                if first_this_page is None: first_this_page = extracted
+                                if extracted not in phone_numbers_seen:
+                                    phone_numbers_seen.add(extracted)
+                                    page_numbers.append(extracted)
+                                    if extracted not in all_results:
+                                        all_results.append(extracted)
+                            except NoSuchElementException:
+                                break
+                        numbers_found_current += len(page_numbers)
+                        add_log(source, f"Trang {page_number}: {len(page_numbers)} số mới")
+                        if first_this_page == previous_first:
+                            consecutive_same += 1
+                            if consecutive_same >= 3:
+                                add_log(source, "Dừng do trang không đổi")
+                                break
+                        else:
+                            consecutive_same = 0
+                        previous_first = first_this_page
+                        try:
+                            next_btn = driver.find_element(
+                                By.CSS_SELECTOR,
+                                "body > app-root > app-layouts > main > div > app-manage-select-number > "
+                                "app-select-number > div.filter-table-fm > div:nth-child(2) > "
+                                "app-table-common > app-pagination > div > button:nth-child(7)"
+                            )
+                            is_disabled = (
+                                next_btn.get_attribute("disabled")
+                                or "disabled" in (next_btn.get_attribute("class") or "")
+                                or not next_btn.is_enabled()
+                            )
+                            if is_disabled:
+                                add_log(source, f"Hết trang! {page_number} trang, {numbers_found_current} số")
+                                break
+                            driver.execute_script("arguments[0].scrollIntoView(true);", next_btn)
+                            time.sleep(0.5)
+                            driver.execute_script("arguments[0].click();", next_btn)
+                            time.sleep(3)
+                            page_number += 1
+                        except NoSuchElementException:
+                            break
+                        except StaleElementReferenceException:
+                            time.sleep(2)
+                            continue
+                        except Exception as e:
+                            add_log(source, f"Lỗi click trang: {str(e)[:50]}")
+                    if numbers_found_current > 0:
+                        add_log(source, f"Pattern {pattern}: {numbers_found_current} số ({page_number} trang)")
+            except Exception as e:
+                add_log(source, f"Lỗi xử lý kết quả: {str(e)[:100]}")
+
+            with lock:
+                state['found_count'] = len(all_results)
+                state['results'] = all_results.copy()
+
+        if driver:
+            try: driver.quit()
+            except: pass
+        if all_results:
+            out = os.path.join(RESULTS_DIR, 'mobifone_numbers.csv')
+            pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
+            add_log(source, f"Đã lưu {len(all_results)} số!")
+        add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
+    except Exception as e:
+        with lock: state['error'] = str(e)
+        add_log(source, f"LỖI: {str(e)}")
+        if 'driver' in locals() and driver:
+            try: driver.quit()
+            except: pass
+    finally:
+        with lock: state['is_running'] = False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  SIMTHANGLONG CRAWLER
+# ══════════════════════════════════════════════════════════════════════════════
+
+STL_POOL_SIZE    = 3
+STL_MAX_WORKERS  = 3
+STL_MAX_RETRIES  = 3
+STL_SMART_WAIT   = 5
+STL_EMPTY_THRESH = 3
+
+stl_driver_pool = None  # DriverPool instance (reset per run)
+
+
+class DriverPool:
+    def __init__(self, pool_size=STL_POOL_SIZE):
+        self.pool_size = pool_size
+        self.available = queue.Queue()
+        self.all_drivers = []
+        self.lock = threading.Lock()
+        self._initialized = False
+
+    def initialize(self):
+        if self._initialized: return
+        add_log('simthanglong', f"🔧 Đang khởi tạo {self.pool_size} browser instances...")
+        for i in range(self.pool_size):
+            try:
+                d = _stl_create_driver()
+                self.available.put(d)
+                self.all_drivers.append(d)
+                add_log('simthanglong', f"  ✓ Browser {i+1}/{self.pool_size} sẵn sàng")
+            except Exception as e:
+                add_log('simthanglong', f"  ✗ Lỗi tạo browser {i+1}: {str(e)}")
+        self._initialized = True
+
+    def get_driver(self, timeout=30):
+        try:
+            d = self.available.get(timeout=timeout)
+            try:
+                d.current_url
+                return d
+            except Exception:
+                try: d.quit()
+                except: pass
+                new_d = _stl_create_driver()
+                with self.lock:
+                    if d in self.all_drivers: self.all_drivers.remove(d)
+                    self.all_drivers.append(new_d)
+                return new_d
+        except queue.Empty:
+            return _stl_create_driver()
+
+    def release_driver(self, driver):
+        if driver:
+            try:
+                driver.delete_all_cookies()
+                self.available.put(driver)
+            except Exception:
+                try: driver.quit()
+                except: pass
+                try:
+                    new_d = _stl_create_driver()
+                    self.available.put(new_d)
+                    with self.lock:
+                        if driver in self.all_drivers: self.all_drivers.remove(driver)
+                        self.all_drivers.append(new_d)
+                except: pass
+
+    def shutdown(self):
+        for d in self.all_drivers:
+            try: d.quit()
+            except: pass
+        self.all_drivers.clear()
+        self._initialized = False
+        while not self.available.empty():
+            try: self.available.get_nowait()
+            except: break
+
+
+def _stl_create_driver():
+    opts = Options()
+    for arg in [
+        "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+        "--disable-extensions", "--disable-infobars",
+        "--blink-settings=imagesEnabled=false", "--disable-notifications",
+        "--headless=new", "--disable-logging", "--disable-background-networking",
+        "--disable-default-apps", "--disable-sync", "--disable-translate",
+        "--metrics-recording-only", "--mute-audio", "--no-first-run",
+    ]:
+        opts.add_argument(arg)
+    opts.page_load_strategy = 'eager'
+    prefs = {
+        "profile.managed_default_content_settings.images": 2,
+        "profile.default_content_setting_values.notifications": 2,
+        "profile.managed_default_content_settings.plugins": 2,
+        "profile.managed_default_content_settings.popups": 2,
+    }
+    opts.add_experimental_option("prefs", prefs)
+    service = Service(get_driver_path())
+    driver = webdriver.Chrome(service=service, options=opts)
+    driver.set_page_load_timeout(20)
+    driver.implicitly_wait(1)
+    return driver
+
+
+def _stl_extract_phones(driver):
+    try:
+        phones = []
+        links = driver.find_elements(By.CSS_SELECTOR, 'main#contents tr > td.simso > a')
+        for link in links:
+            number = link.get_attribute('title')
+            if number:
+                number = number.strip()
+            else:
+                number = link.text.strip()
+            if number:
+                phones.append(number)
+        if not phones:
+            cells = driver.find_elements(By.CSS_SELECTOR, 'main#contents tr > td.simso')
+            for cell in cells:
+                n = cell.text.strip()
+                if n: phones.append(n)
+        return phones
+    except Exception:
+        return []
+
+
+def _stl_search_url(driver, search_url):
+    try:
+        add_log('simthanglong', f"  Đang truy cập: {search_url}")
+        driver.get(search_url)
+        try:
+            WebDriverWait(driver, STL_SMART_WAIT).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, 'main#contents'))
+            )
+        except TimeoutException:
+            time.sleep(1)
+    except Exception as e:
+        add_log('simthanglong', f"  Lỗi truy cập URL: {str(e)}")
+        try:
+            driver.refresh(); time.sleep(1)
+        except: return [], 0, 0
+
+    try:
+        total_count = 0
+        try:
+            el = WebDriverWait(driver, STL_SMART_WAIT).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, 'main#contents div.page-title-block > span'))
+            )
+            result_text = el.text.strip()
+            if result_text:
+                add_log('simthanglong', f"◉ {search_url.split('/')[-1]}: {result_text}")
+                nums = _re.findall(r'\d+', result_text)
+                if nums: total_count = int(nums[0])
+        except (TimeoutException, Exception):
+            pass
+
+        all_phones = []
+        current_page = 1
+        page_phones = _stl_extract_phones(driver)
+        all_phones.extend(page_phones)
+        add_log('simthanglong', f"  Trang 1: {len(page_phones)} số")
+
+        max_pages = 100; consecutive_empty = 0
+        while current_page < max_pages:
+            current_page += 1
+            next_url = f"{search_url}?p={current_page}"
+            try:
+                driver.get(next_url)
+                try:
+                    WebDriverWait(driver, STL_SMART_WAIT).until(
+                        EC.presence_of_element_located((By.CSS_SELECTOR, 'main#contents'))
+                    )
+                except TimeoutException:
+                    time.sleep(0.5)
+                page_phones = _stl_extract_phones(driver)
+                if page_phones:
+                    all_phones.extend(page_phones)
+                    add_log('simthanglong', f"  Trang {current_page}: {len(page_phones)} số")
+                    consecutive_empty = 0
+                else:
+                    consecutive_empty += 1
+                    if consecutive_empty >= STL_EMPTY_THRESH:
+                        break
+            except Exception as e:
+                consecutive_empty += 1
+                if consecutive_empty >= STL_EMPTY_THRESH: break
+        return all_phones, total_count, current_page
+    except Exception as e:
+        add_log('simthanglong', f"✗ Lỗi: {str(e)}")
+        return [], 0, 0
+
+
+def _stl_search_with_retry(driver, search_pattern):
+    search_url = f"https://simthanglong.vn/tim-sim/{search_pattern}.html"
+    for attempt in range(STL_MAX_RETRIES):
+        try:
+            result = _stl_search_url(driver, search_url)
+            if result[0]: return result
+            elif attempt < STL_MAX_RETRIES - 1:
+                time.sleep(0.5)
+                driver.refresh()
+        except Exception as e:
+            if attempt < STL_MAX_RETRIES - 1:
+                time.sleep(1)
+    return [], 0, 0
+
+
+def _stl_crawl_pattern(pattern, prefixes=None):
+    global stl_driver_pool
+    driver = None; found = set()
+    try:
+        driver = stl_driver_pool.get_driver() if stl_driver_pool else _stl_create_driver()
+        if prefixes and len(prefixes) > 0:
+            for prefix in prefixes:
+                search_pattern = (
+                    f"{prefix}*{pattern}" if '*' not in prefix and '*' not in pattern
+                    else f"{prefix}{pattern}"
+                )
+                add_log('simthanglong', f"🔍 Tìm kiếm: {search_pattern}")
+                phones, _, pages = _stl_search_with_retry(driver, search_pattern)
+                for ph in phones:
+                    clean = ph.replace('.', '').replace(' ', '').replace('-', '')
+                    if clean: found.add(clean)
+                if phones:
+                    add_log('simthanglong', f"✓ {search_pattern}: {len(phones)} số từ {pages} trang")
+        else:
+            phones, _, pages = _stl_search_with_retry(driver, pattern)
+            for ph in phones:
+                clean = ph.replace('.', '').replace(' ', '').replace('-', '')
+                if clean: found.add(clean)
+            if phones:
+                add_log('simthanglong', f"✓ {pattern}: {len(phones)} số từ {pages} trang")
+        if not found:
+            add_log('simthanglong', f"✗ {pattern}: Không tìm thấy số")
+    except Exception as e:
+        add_log('simthanglong', f"✗ Lỗi xử lý {pattern}: {str(e)}")
+    finally:
+        if driver and stl_driver_pool:
+            stl_driver_pool.release_driver(driver)
+        elif driver:
+            try: driver.quit()
+            except: pass
+    return list(found)
+
+
+def run_crawl_simthanglong(patterns, prefixes=None):
+    global stl_driver_pool
+    source = 'simthanglong'
+    state = crawl_states[source]; lock = crawl_locks[source]
+    with lock:
+        state.update(_make_state())
+        state['is_running'] = True
+        state['total'] = len(patterns)
+
+    add_log(source, f"🚀 Bắt đầu crawl {len(patterns)} patterns từ Simthanglong.vn")
+    add_log(source, f"⚡ Parallel Crawling ({STL_MAX_WORKERS} workers)")
+    if prefixes:
+        add_log(source, f"🔢 Đầu số: {', '.join(prefixes)}")
+
+    try:
+        get_driver_path()
+        add_log(source, "✅ ChromeDriver sẵn sàng!")
+        stl_driver_pool = DriverPool(pool_size=STL_POOL_SIZE)
+        stl_driver_pool.initialize()
+
+        all_results = set(); completed = 0
+        worker_args = [(p, prefixes, i+1, len(patterns)) for i, p in enumerate(patterns)]
+
+        add_log(source, f"🔄 Bắt đầu crawl song song...")
+        def _stl_worker(args):
+                pattern_w, prefixes_w, idx, total = args
+                with crawl_locks['simthanglong']:
+                    crawl_states['simthanglong']['current_pattern'] = pattern_w
+                add_log('simthanglong', f"▶ [{idx}/{total}] Đang xử lý: {pattern_w}")
+                return _stl_crawl_pattern(pattern_w, prefixes_w)
+
+        with ThreadPoolExecutor(max_workers=STL_MAX_WORKERS) as executor:
+            future_map = {
+                executor.submit(_stl_worker, args): args[0]
+                for args in worker_args
+            }
+            for future in as_completed(future_map):
+                pat = future_map[future]
+                completed += 1
+                try:
+                    found = future.result()
+                    for ph in found: all_results.add(ph)
+                    with lock:
+                        state['progress'] = completed
+                        state['found_count'] = len(all_results)
+                        state['results'] = list(all_results)
+                except Exception as e:
+                    add_log(source, f"✗ Lỗi pattern {pat}: {str(e)}")
+
+        final = list(all_results)
+        if final:
+            out = os.path.join(RESULTS_DIR, 'simthanglong_numbers.csv')
+            pd.DataFrame({'Số điện thoại': final}).to_csv(out, index=False)
+            add_log(source, f"💾 Đã lưu {len(final)} số!")
+        add_log(source, f"🎉 HOÀN THÀNH! Tổng: {len(final)}")
+    except Exception as e:
+        with lock: state['error'] = str(e)
+        add_log(source, f"❌ LỖI: {str(e)}")
+    finally:
+        if stl_driver_pool:
+            add_log(source, "🔧 Đang đóng Driver Pool...")
+            stl_driver_pool.shutdown()
+            stl_driver_pool = None
+        with lock: state['is_running'] = False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  FLASK ROUTES – Unified
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+
+@app.route('/api/upload', methods=['POST'])
+def upload_file():
+    source = request.args.get('source', 'vinaphone')
+    if 'file' not in request.files:
+        return jsonify({'error': 'Không có file được gửi lên'}), 400
+    file = request.files['file']
+    if file.filename == '':
+        return jsonify({'error': 'Không có file được chọn'}), 400
+    if not file.filename.endswith('.csv'):
+        return jsonify({'error': 'Chỉ hỗ trợ file CSV'}), 400
+    filepath = os.path.join(UPLOAD_DIR, f'{source}_input.csv')
+    file.save(filepath)
+    try:
+        df = pd.read_csv(filepath, dtype=str)
+        patterns = df.iloc[:, 0].tolist()
+        return jsonify({'success': True, 'patterns': patterns, 'count': len(patterns)})
+    except Exception as e:
+        return jsonify({'error': f'Lỗi đọc file: {str(e)}'}), 400
+
+
+@app.route('/api/start', methods=['POST'])
+def start_crawl():
+    data = request.json or {}
+    source = data.get('source', 'vinaphone')
+    if not _valid_source(source):
+        return jsonify({'error': f'Nguồn không hợp lệ: {source}'}), 400
+
+    state = crawl_states[source]
+    if state['is_running']:
+        return jsonify({'error': 'Đang có tiến trình crawl đang chạy'}), 400
+
+    patterns   = data.get('patterns', [])
+    prefixes   = data.get('prefixes', [])
+    plan_types = data.get('plan_types', ['Trả trước', 'Trả sau'])
+
+    if not patterns:
+        return jsonify({'error': 'Không có patterns để crawl'}), 400
+
+    # Reset stop flag
+    with crawl_locks[source]:
+        crawl_states[source]['stop_requested'] = False
+
+    if source == 'vinaphone':
+        if not prefixes:
+            return jsonify({'error': 'Vui lòng chọn đầu số'}), 400
+        if not plan_types:
+            return jsonify({'error': 'Vui lòng chọn ít nhất một loại hình'}), 400
+        t = threading.Thread(target=run_crawl_vinaphone, args=(patterns, prefixes, plan_types))
+    elif source == 'mobifone':
+        t = threading.Thread(target=run_crawl_mobifone, args=(patterns,))
+    else:  # simthanglong
+        if not prefixes:
+            return jsonify({'error': 'Vui lòng nhập đầu số'}), 400
+        t = threading.Thread(target=run_crawl_simthanglong, args=(patterns, prefixes))
+
+    t.daemon = True
+    t.start()
+    return jsonify({'success': True, 'message': f'Đã bắt đầu crawl từ {source}'})
+
+
+@app.route('/api/stop', methods=['POST'])
+def stop_crawl():
+    source = request.args.get('source', request.json.get('source', 'vinaphone') if request.is_json else 'vinaphone')
+    state = crawl_states.get(source)
+    if not state:
+        return jsonify({'error': 'Nguồn không hợp lệ'}), 400
+    if not state['is_running']:
+        return jsonify({'error': 'Không có tiến trình nào đang chạy'}), 400
+    with crawl_locks[source]:
+        state['stop_requested'] = True
+    add_log(source, "⏸️ Yêu cầu dừng được gửi...")
+    return jsonify({'success': True, 'message': 'Đã gửi yêu cầu dừng'})
+
+
+@app.route('/api/status')
+def get_status():
+    source = request.args.get('source', 'vinaphone')
+    if not _valid_source(source):
+        return jsonify({'error': 'Nguồn không hợp lệ'}), 400
+    with crawl_locks[source]:
+        return jsonify(crawl_states[source].copy())
+
+
+@app.route('/api/download')
+def download_results():
+    source = request.args.get('source', 'vinaphone')
+    file_map = {
+        'vinaphone':    'vinaphone_numbers.csv',
+        'mobifone':     'mobifone_numbers.csv',
+        'simthanglong': 'simthanglong_numbers.csv',
+    }
+    filename = file_map.get(source, 'results.csv')
+    output_path = os.path.join(RESULTS_DIR, filename)
+    if os.path.exists(output_path):
+        try:
+            df_count = pd.read_csv(output_path)
+            count = len(df_count)
+        except Exception:
+            count = 0
+        download_name = f'phone_numbers_{count}.csv'
+        return send_file(output_path, as_attachment=True, download_name=download_name)
+    return jsonify({'error': 'Không có file kết quả'}), 404
+
+
+@app.route('/api/clear')
+def clear_results():
+    source = request.args.get('source', 'vinaphone')
+    if not _valid_source(source):
+        return jsonify({'error': 'Nguồn không hợp lệ'}), 400
+    file_map = {
+        'vinaphone':    'vinaphone_numbers.csv',
+        'mobifone':     'mobifone_numbers.csv',
+        'simthanglong': 'simthanglong_numbers.csv',
+    }
+    output_path = os.path.join(RESULTS_DIR, file_map[source])
+    if os.path.exists(output_path):
+        os.remove(output_path)
+    with crawl_locks[source]:
+        crawl_states[source] = _make_state()
+    return jsonify({'success': True})
+
+
+if __name__ == '__main__':
+    print("\n" + "="*60)
+    print("📱 PHONE CRAWLER - Unified Backend")
+    print("="*60)
+    print("🌐 Truy cập: http://localhost:8080")
+    print("📡 Nguồn: Vinaphone | Mobifone | Simthanglong")
+    print("💡 Nhấn Ctrl+C để dừng server")
+    print("="*60 + "\n")
+    app.run(debug=False, port=8080, threaded=True)
