@@ -898,9 +898,16 @@
                     <!-- Prefix for Simthanglong -->
                     <div id="simthanglongPrefixContainer" class="prefix-section" style="display: none;">
                         <div class="prefix-label">🔢 Đầu số Simthanglong:</div>
+                        <div class="upload-row" style="margin-bottom: 12px;">
+                            <div class="upload-zone" id="simUploadZone" role="button" tabindex="0"
+                                aria-label="Tải file CSV chứa đầu số">
+                                📄 Tải CSV đầu số
+                                <input type="file" id="simFileInput" accept=".csv" aria-hidden="true">
+                            </div>
+                        </div>
                         <input type="text" id="simthanglongPrefixInput" class="input-field"
                             placeholder="VD: 096, 097, 078...">
-                        <div class="hint">Nhập nhiều đầu số cách nhau bởi dấu phẩy</div>
+                        <div class="hint">Nhập nhiều đầu số cách nhau bởi dấu phẩy, hoặc tải từ file CSV.</div>
                     </div>
 
                     <!-- Start Button -->
@@ -1186,6 +1193,8 @@
         const prefixContainer = document.getElementById('prefixContainer');
         const simthanglongPrefixContainer = document.getElementById('simthanglongPrefixContainer');
         const simthanglongPrefixInput = document.getElementById('simthanglongPrefixInput');
+        const simUploadZone = document.getElementById('simUploadZone');
+        const simFileInput = document.getElementById('simFileInput');
         const startBtn = document.getElementById('startBtn');
         const downloadBtn = document.getElementById('downloadBtn');
         const clearBtn = document.getElementById('clearBtn');
@@ -1258,6 +1267,55 @@
                 }
             } catch (error) {
                 showToast('Lỗi tải file: ' + error.message, 'error');
+            }
+        }
+
+        // ============== FILE UPLOAD FOR SIMTHANGLONG PREFIXES ==============
+        if (simUploadZone) {
+            simUploadZone.addEventListener('click', () => simFileInput.click());
+            simUploadZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); simFileInput.click(); } });
+            simUploadZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                simUploadZone.style.borderColor = 'var(--primary)';
+            });
+            simUploadZone.addEventListener('dragleave', () => {
+                simUploadZone.style.borderColor = 'var(--border)';
+            });
+            simUploadZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                simUploadZone.style.borderColor = 'var(--border)';
+                if (e.dataTransfer.files.length) handleSimPrefixFile(e.dataTransfer.files[0]);
+            });
+            simFileInput.addEventListener('change', (e) => {
+                if (e.target.files.length) handleSimPrefixFile(e.target.files[0]);
+            });
+        }
+
+        async function handleSimPrefixFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+            try {
+                const response = await fetch(getApiBase() + '/api/upload?source=' + currentSource, {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await response.json();
+                if (data.success) {
+                    const existing = simthanglongPrefixInput.value.trim();
+                    const newPrefixes = data.patterns.join(', ');
+                    if (existing) {
+                        simthanglongPrefixInput.value = existing + ', ' + newPrefixes;
+                    } else {
+                        simthanglongPrefixInput.value = newPrefixes;
+                    }
+                    updateSelectedPrefixes();
+                    showToast(`Tải ${data.count} đầu số thành công`, 'success');
+                    addLog(`✅ Tải ${data.count} đầu số từ CSV`);
+                } else {
+                    showToast(data.error, 'error');
+                }
+            } catch (error) {
+                showToast('Lỗi kết nối server: ' + error.message, 'error');
             }
         }
 
