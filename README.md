@@ -49,25 +49,19 @@ pip install -r requirements.txt
 **Cách 1 — Unified Server** (khuyên dùng):
 
 ```bash
-python vinaphone_app.py
+python main_crawler.py
 ```
 
 > Tất cả 3 nguồn (Vinaphone, Mobifone, Simthanglong) chạy trong **1 server duy nhất** tại `http://localhost:8080`.
 
-**Cách 2 — Chạy qua Launcher:**
-
-```bash
-python launcher.py
-```
-
-**Cách 3 — Script khởi động:**
+**Cách 2 — Script khởi động:**
 
 ```bash
 ./start.sh       # Khởi động tất cả
 ./stop.sh        # Dừng tất cả
 ```
 
-**Cách 4 — macOS App:**
+**Cách 3 — macOS App:**
 
 | App | Mô tả |
 |-----|-------|
@@ -119,12 +113,8 @@ python launcher.py
 
 ```
 PhoneCrawl/
-├── vinaphone_app.py       # 🖥️  Unified Backend (Vinaphone + Mobifone + Simthanglong)
-├── launcher.py            # 🚀  Launcher hợp nhất
+├── main_crawler.py        # 🖥️  Unified Backend (Vinaphone + Mobifone + Simthanglong)
 ├── check_app.py           # ✅  Server kiểm tra trạng thái số
-├── check_numbers.py       # 🔎  Logic kiểm tra số (concurrent)
-├── mobifone_app.py        # 📦  (legacy) Mobifone standalone
-├── simthanglong.py        # 📦  (legacy) Simthanglong standalone
 ├── templates/
 │   └── index.html         # 🌐  Giao diện web (dark-mode)
 ├── results/               # 💾  Kết quả crawl (CSV — tự tạo)

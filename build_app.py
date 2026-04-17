@@ -12,7 +12,7 @@ import shutil
 
 # App configuration
 APP_NAME = "PhoneCrawler"
-MAIN_SCRIPT = "simthanglong.py"  # Main entry point
+MAIN_SCRIPT = "main_crawler.py"  # Main entry point
 ICON_FILE = None  # Can add .icns file path here
 
 # Get the directory where this script is located
@@ -75,9 +75,7 @@ def build_app():
         
         # Add data files
         "--add-data", "templates:templates",
-        "--add-data", "simthanglong.py:.",
-        "--add-data", "vinaphone_app.py:.",
-        "--add-data", "mobifone_app.py:.",
+        "--add-data", "main_crawler.py:.",
         
         # Hidden imports that PyInstaller might miss
         "--hidden-import", "flask",
@@ -136,7 +134,7 @@ def build_app():
     with open(run_script_path, 'w') as f:
         f.write(f'''#!/bin/bash
 cd "$(dirname "$0")"
-open "http://localhost:8082"
+open "http://localhost:8080"
 ./{APP_NAME}
 ''')
     os.chmod(run_script_path, 0o755)
