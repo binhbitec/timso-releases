@@ -49,7 +49,7 @@ pip install -r requirements.txt
 **Cách 1 — Unified Server** (khuyên dùng):
 
 ```bash
-python main_crawler.py
+python app.py
 ```
 
 > Tất cả 3 nguồn (Vinaphone, Mobifone, Simthanglong) chạy trong **1 server duy nhất** tại `http://localhost:8080`.
@@ -113,7 +113,7 @@ python main_crawler.py
 
 ```
 PhoneCrawl/
-├── main_crawler.py        # 🖥️  Unified Backend (Vinaphone + Mobifone + Simthanglong)
+├── app.py                 # 🖥️  Unified Backend (Vinaphone + Mobifone + Simthanglong)
 ├── check_app.py           # ✅  Server kiểm tra trạng thái số
 ├── templates/
 │   └── index.html         # 🌐  Giao diện web (dark-mode)

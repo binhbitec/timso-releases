@@ -213,12 +213,49 @@
             border: 1px solid var(--border);
             border-radius: 8px;
             padding: 10px 12px;
-            max-height: 60px;
+            max-height: 150px;
             overflow-y: auto;
             font-family: 'SF Mono', monospace;
             font-size: 0.8rem;
             margin-bottom: 12px;
             color: #5B5EA6;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-content: flex-start;
+        }
+
+        .pattern-tag {
+            background: #E0E7FF;
+            color: #3730A3;
+            padding: 4px 8px;
+            border-radius: 6px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid #C7D2FE;
+            font-size: 0.85rem;
+        }
+
+        .pattern-remove {
+            cursor: pointer;
+            color: #EF4444;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: rgba(239, 68, 68, 0.1);
+            font-weight: bold;
+            font-size: 0.8rem;
+            line-height: 1;
+            transition: all 0.2s;
+        }
+        
+        .pattern-remove:hover {
+            color: #fff;
+            background: #EF4444;
         }
 
         .patterns-count {
@@ -1345,9 +1382,22 @@
 
         function updatePatternsUI() {
             patternCount.textContent = patterns.length;
-            patternsPreview.textContent = patterns.join(', ');
+            patternsPreview.innerHTML = '';
+            patterns.forEach((p, index) => {
+                const tag = document.createElement('span');
+                tag.className = 'pattern-tag';
+                tag.innerHTML = `${p} <span class="pattern-remove" onclick="removePattern(${index})" title="Xóa">&times;</span>`;
+                patternsPreview.appendChild(tag);
+            });
             patternsContainer.style.display = patterns.length > 0 ? 'block' : 'none';
             startBtn.disabled = patterns.length === 0;
+        }
+
+        function removePattern(index) {
+            patterns.splice(index, 1);
+            updatePatternsUI();
+            showToast('Đã xóa tổ hợp số', 'info', 2000);
+            addLog(`➖ Xóa 1 tổ hợp số`);
         }
 
         addPatternBtn.addEventListener('click', addPatternManually);
@@ -1686,7 +1736,8 @@
                 if (data.success) {
                     checkPhones = data.phones;
                     checkPhoneCount.textContent = data.count;
-                    checkPhonesPreview.textContent = checkPhones.slice(0, 20).join(', ') + (checkPhones.length > 20 ? '...' : '');
+                    const previewText = checkPhones.slice(0, 20).join(', ') + (checkPhones.length > 20 ? '...' : '');
+                    checkPhonesPreview.innerHTML = `<span>${previewText}</span>`;
                     checkFileInfo.classList.remove('hidden');
                     checkFileInfo.classList.add('mb-12');
                     startCheckBtn.disabled = false;

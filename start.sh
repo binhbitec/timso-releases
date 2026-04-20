@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # PhoneCrawl Launcher Script
-# Khởi động cả hai server: check_app.py và main_crawler.py
+# Khởi động cả hai server: check_app.py và app.py
 
 # Lấy đường dẫn thư mục chứa script
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -13,7 +13,7 @@ echo "============================================================"
 
 # Dừng các tiến trình cũ nếu có
 pkill -f "python check_app.py" 2>/dev/null
-pkill -f "python main_crawler.py" 2>/dev/null
+pkill -f "python app.py" 2>/dev/null
 
 sleep 1
 
@@ -28,9 +28,9 @@ echo "🔄 Starting Phone Checker (port 8083)..."
 python3 check_app.py &
 CHECK_PID=$!
 
-# Khởi động main_crawler.py (port 8080)
+# Khởi động app.py (port 8080)
 echo "🔄 Starting Main Crawler (port 8080)..."
-python3 main_crawler.py &
+python3 app.py &
 VINA_PID=$!
 
 sleep 2

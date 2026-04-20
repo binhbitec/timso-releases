@@ -12,7 +12,7 @@ import shutil
 
 # App configuration
 APP_NAME = "PhoneCrawler"
-MAIN_SCRIPT = "main_crawler.py"  # Main entry point
+MAIN_SCRIPT = "app.py"  # Main entry point
 ICON_FILE = None  # Can add .icns file path here
 
 # Get the directory where this script is located
@@ -75,7 +75,7 @@ def build_app():
         
         # Add data files
         "--add-data", "templates:templates",
-        "--add-data", "main_crawler.py:.",
+        "--add-data", "app.py:.",
         
         # Hidden imports that PyInstaller might miss
         "--hidden-import", "flask",
