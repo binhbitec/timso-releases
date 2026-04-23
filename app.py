@@ -1355,9 +1355,9 @@ def download_results():
     count = _count_csv_rows(output_path)
     if source == 'check':
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        download_name = f'checked_phones_{count}_{timestamp}.csv'
+        download_name = f'{source}_{count}_{timestamp}.csv'
     else:
-        download_name = f'phone_numbers_{count}.csv'
+        download_name = f'{source}_{count}.csv'
     return send_file(output_path, as_attachment=True, download_name=download_name)
 
 
