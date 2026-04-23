@@ -8,9 +8,12 @@ from flask import Flask, render_template, request, jsonify, send_file
 from flask_cors import CORS
 import pandas as pd
 import time
+import csv
+from io import StringIO, BytesIO
 from datetime import datetime
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
@@ -18,15 +21,17 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import (
     NoSuchElementException, TimeoutException,
     ElementNotInteractableException, StaleElementReferenceException,
-    WebDriverException
+    WebDriverException, ElementClickInterceptedException
 )
 from webdriver_manager.chrome import ChromeDriverManager
 import os
 import threading
 import random
-import re as _re
+import re
 import queue
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import requests
+from bs4 import BeautifulSoup
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait, ALL_COMPLETED
 
 app = Flask(__name__)
 CORS(app)
@@ -37,24 +42,47 @@ RESULTS_DIR = os.path.join(os.path.dirname(__file__), 'results')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
-# ─── Per-source state & locks ──────────────────────────────────────────────────
-SOURCES = ('vinaphone', 'mobifone', 'simthanglong')
+# ─── Constants ─────────────────────────────────────────────────────────────────
+SOURCES = ('vinaphone', 'mobifone', 'simthanglong', 'check')
+CRAWL_SOURCES = ('vinaphone', 'mobifone', 'simthanglong')
+MAX_PAGES = 100
+LOG_BUFFER_SIZE = 200
 
-def _make_state():
-    return {
+RESULT_FILES = {
+    'vinaphone':    'vinaphone_numbers.csv',
+    'mobifone':     'mobifone_numbers.csv',
+    'simthanglong': 'simthanglong_numbers.csv',
+    'check':        'check_results.csv',
+}
+
+# ─── Per-source state & locks ──────────────────────────────────────────────────
+def _make_state(source=None):
+    base = {
         'is_running': False,
         'stop_requested': False,
         'progress': 0,
         'total': 0,
-        'current_pattern': '',
-        'found_count': 0,
         'logs': [],
         'log_sequence': 0,
-        'results': [],
         'error': None,
     }
+    if source == 'check':
+        base.update({
+            'current_phone': '',
+            'exists_count': 0,
+            'sold_count': 0,
+            'error_count': 0,
+            'results': [],
+        })
+    else:
+        base.update({
+            'current_pattern': '',
+            'found_count': 0,
+            'results': [],
+        })
+    return base
 
-crawl_states = {s: _make_state() for s in SOURCES}
+crawl_states = {s: _make_state(s) for s in SOURCES}
 crawl_locks  = {s: threading.Lock() for s in SOURCES}
 
 # ─── ChromeDriver cache ────────────────────────────────────────────────────────
@@ -76,12 +104,67 @@ def add_log(source, message):
     with lock:
         state['logs'].append(f"[{timestamp}] {message}")
         state['log_sequence'] += 1
-        if len(state['logs']) > 150:
-            state['logs'] = state['logs'][-150:]
+        if len(state['logs']) > LOG_BUFFER_SIZE:
+            state['logs'] = state['logs'][-LOG_BUFFER_SIZE:]
 
 
 def _valid_source(source):
     return source in SOURCES
+
+
+def _safe_quit(driver):
+    if driver is None:
+        return
+    try:
+        driver.quit()
+    except Exception:
+        pass
+
+
+def _count_csv_rows(path):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return max(0, sum(1 for _ in f) - 1)
+    except Exception:
+        return 0
+
+
+def _stop_requested(source):
+    with crawl_locks[source]:
+        return crawl_states[source]['stop_requested']
+
+
+# ─── Unified Chrome driver factory ─────────────────────────────────────────────
+DEFAULT_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+)
+_BASE_CHROME_ARGS = (
+    "--headless=new", "--disable-gpu", "--window-size=1920,1080",
+    "--no-sandbox", "--disable-dev-shm-usage",
+    "--disable-blink-features=AutomationControlled",
+)
+
+def _create_chrome_driver(extra_args=None, prefs=None, page_load_strategy=None,
+                          page_load_timeout=None, implicit_wait=None, user_agent=DEFAULT_UA):
+    opts = Options()
+    for arg in _BASE_CHROME_ARGS:
+        opts.add_argument(arg)
+    opts.add_argument(f"--user-agent={user_agent}")
+    if extra_args:
+        for arg in extra_args:
+            opts.add_argument(arg)
+    if prefs:
+        opts.add_experimental_option("prefs", prefs)
+    if page_load_strategy:
+        opts.page_load_strategy = page_load_strategy
+    service = Service(get_driver_path())
+    driver = webdriver.Chrome(service=service, options=opts)
+    if page_load_timeout is not None:
+        driver.set_page_load_timeout(page_load_timeout)
+    if implicit_wait is not None:
+        driver.implicitly_wait(implicit_wait)
+    return driver
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -106,16 +189,7 @@ VINAPHONE_PREFIX_ORDER = ["091", "094", "088", "081", "082", "083", "084", "085"
 
 
 def _vina_create_driver():
-    opts = Options()
-    opts.add_argument("--headless=new")
-    opts.add_argument("--disable-gpu")
-    opts.add_argument("--window-size=1920,1080")
-    opts.add_argument("--no-sandbox")
-    opts.add_argument("--disable-dev-shm-usage")
-    opts.add_argument("--disable-blink-features=AutomationControlled")
-    opts.add_argument("--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36")
-    service = Service(get_driver_path())
-    return webdriver.Chrome(service=service, options=opts)
+    return _create_chrome_driver()
 
 
 def _vina_extract_phones(driver):
@@ -124,8 +198,8 @@ def _vina_extract_phones(driver):
         btns = driver.find_elements(By.CSS_SELECTOR, SEL_PHONE_GRID)
         for btn in btns:
             raw = btn.text.strip().split('\n')[0]
-            cleaned = _re.sub(r'[\s.\-]', '', raw)
-            if _re.match(r'^0\d{9}$', cleaned):
+            cleaned = re.sub(r'[\s.\-]', '', raw)
+            if re.match(r'^0\d{9}$', cleaned):
                 phones.append(cleaned)
     except Exception as e:
         add_log('vinaphone', f"  [extract] {str(e)[:80]}")
@@ -328,9 +402,9 @@ def _vina_find_next_page(driver):
 
 
 def _vina_collect_all_pages(driver):
-    page_num = 0; all_phones = []; max_pages = 100
+    page_num = 0; all_phones = []; seen = set()
     prev_set = None; stuck = 0; MAX_STUCK = 3; PAGE_WAIT = 6
-    while page_num < max_pages:
+    while page_num < MAX_PAGES:
         page_num += 1
         try:
             WebDriverWait(driver, PAGE_WAIT).until(
@@ -348,9 +422,13 @@ def _vina_collect_all_pages(driver):
                 break
         else:
             stuck = 0; prev_set = page_set
-        new_in_run = [p for p in page_phones if p not in all_phones]
-        all_phones.extend(new_in_run)
-        add_log('vinaphone', f"  Trang {page_num}: {len(new_in_run)} mới / {len(page_phones)} tổng")
+        new_count = 0
+        for p in page_phones:
+            if p not in seen:
+                seen.add(p)
+                all_phones.append(p)
+                new_count += 1
+        add_log('vinaphone', f"  Trang {page_num}: {new_count} mới / {len(page_phones)} tổng")
         if not page_phones:
             break
         next_btn, is_disabled, via = _vina_find_next_page(driver)
@@ -430,10 +508,11 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
     add_log(source, f"🎯 Loại hình: {', '.join(allowed_plans)}")
 
     driver = None
+    wait = None
     try:
         get_driver_path()
         add_log(source, "ChromeDriver sẵn sàng!")
-        all_results = []; restart_counter = 0
+        all_results = []; seen_global = set(); restart_counter = 0
         for i, pattern in enumerate(patterns):
             with lock:
                 if state['stop_requested']:
@@ -443,26 +522,23 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
                 state['current_pattern'] = pattern
             add_log(source, f"[{i+1}/{len(patterns)}] Xử lý: {pattern}")
             if restart_counter % 50 == 0 or driver is None:
-                if driver:
-                    try: driver.quit()
-                    except: pass
+                _safe_quit(driver)
                 driver = _vina_create_driver()
                 wait = WebDriverWait(driver, 10)
                 add_log(source, "🌐 Trình duyệt sẵn sàng")
             restart_counter += 1
             try:
                 found = _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans)
-                seen_global = set(all_results)
                 for ph in found:
                     if ph not in seen_global:
-                        seen_global.add(ph); all_results.append(ph)
+                        seen_global.add(ph)
+                        all_results.append(ph)
                 with lock:
                     state['found_count'] = len(all_results)
-                    state['results'] = list(all_results)
             except Exception as e:
                 add_log(source, f"Lỗi pattern {pattern}: {str(e)}")
         if all_results:
-            out = os.path.join(RESULTS_DIR, 'vinaphone_numbers.csv')
+            out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
             pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
             add_log(source, f"Đã lưu {len(all_results)} số!")
         add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
@@ -470,9 +546,7 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
         with lock: state['error'] = str(e)
         add_log(source, f"LỖI: {str(e)}")
     finally:
-        if driver:
-            try: driver.quit()
-            except: pass
+        _safe_quit(driver)
         with lock: state['is_running'] = False
 
 
@@ -481,48 +555,61 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _mobi_create_driver():
-    opts = Options()
-    opts.add_argument("--headless=new")
-    opts.add_argument("--disable-gpu")
-    opts.add_argument("--window-size=1920,1080")
-    opts.add_argument("--no-sandbox")
-    opts.add_argument("--disable-dev-shm-usage")
-    opts.add_argument("--disable-blink-features=AutomationControlled")
-    opts.add_argument(
-        "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
-    )
-    service = Service(get_driver_path())
-    return webdriver.Chrome(service=service, options=opts)
+    return _create_chrome_driver()
+
+
+def _mobi_find_next_button(driver):
+    """Return (btn, is_disabled) or (None, None) using a chain of fallbacks."""
+    selectors = [
+        ("CSS_DEEP",
+         "body > app-root > app-layouts > main > div > app-manage-select-number > "
+         "app-select-number > div.filter-table-fm > div:nth-child(2) > "
+         "app-table-common > app-pagination > div > button:nth-child(7)"),
+        ("CSS_ARIA", "app-pagination button[aria-label*='next' i]"),
+        ("CSS_PAGINATION_LAST", "app-pagination button:last-child"),
+    ]
+    for name, sel in selectors:
+        try:
+            btn = driver.find_element(By.CSS_SELECTOR, sel)
+            cls = btn.get_attribute("class") or ""
+            is_disabled = (
+                btn.get_attribute("disabled") is not None
+                or "disabled" in cls
+                or not btn.is_enabled()
+            )
+            return btn, is_disabled, name
+        except NoSuchElementException:
+            continue
+    return None, None, None
 
 
 def run_crawl_mobifone(patterns):
     source = 'mobifone'
-    from selenium.webdriver.common.keys import Keys
-
     state = crawl_states[source]; lock = crawl_locks[source]
     with lock:
-        state.update(_make_state())
+        state.update(_make_state(source))
         state['is_running'] = True
         state['total'] = len(patterns)
 
     add_log(source, f"Bắt đầu crawl {len(patterns)} patterns từ Mobifone")
 
+    driver = None; wait = None
     try:
         get_driver_path()
         add_log(source, "ChromeDriver sẵn sàng!")
-        all_results = []; restart_counter = 0; driver = None; wait = None
+        all_results = []; seen_global = set(); restart_counter = 0
 
         for i, pattern in enumerate(patterns):
             with lock:
+                if state['stop_requested']:
+                    add_log(source, "🛑 Đã dừng theo yêu cầu")
+                    break
                 state['progress'] = i + 1
                 state['current_pattern'] = pattern
             add_log(source, f"[{i+1}/{len(patterns)}] Xử lý pattern: {pattern}")
 
             if restart_counter % 50 == 0 or driver is None:
-                if driver:
-                    try: driver.quit()
-                    except: pass
+                _safe_quit(driver)
                 driver = _mobi_create_driver()
                 wait = WebDriverWait(driver, 15)
                 driver.get("https://chonso.mobifone.vn/so-dep")
@@ -546,7 +633,6 @@ def run_crawl_mobifone(patterns):
 
             numbers_found_current = 0
             phone_numbers_seen = set()
-            MAX_PAGES = 100
             try:
                 has_results = False
                 try:
@@ -558,6 +644,9 @@ def run_crawl_mobifone(patterns):
                 if has_results:
                     page_number = 1; previous_first = None; consecutive_same = 0
                     while page_number <= MAX_PAGES:
+                        if _stop_requested(source):
+                            add_log(source, "🛑 Đã dừng giữa pattern")
+                            break
                         time.sleep(1)
                         page_numbers = []; first_this_page = None
                         for row in range(2, 12):
@@ -570,7 +659,8 @@ def run_crawl_mobifone(patterns):
                                 if extracted not in phone_numbers_seen:
                                     phone_numbers_seen.add(extracted)
                                     page_numbers.append(extracted)
-                                    if extracted not in all_results:
+                                    if extracted not in seen_global:
+                                        seen_global.add(extracted)
                                         all_results.append(extracted)
                             except NoSuchElementException:
                                 break
@@ -584,33 +674,25 @@ def run_crawl_mobifone(patterns):
                         else:
                             consecutive_same = 0
                         previous_first = first_this_page
+                        next_btn, is_disabled, via = _mobi_find_next_button(driver)
+                        if next_btn is None:
+                            add_log(source, "Không tìm thấy nút trang tiếp")
+                            break
+                        if is_disabled:
+                            add_log(source, f"Hết trang! {page_number} trang, {numbers_found_current} số")
+                            break
                         try:
-                            next_btn = driver.find_element(
-                                By.CSS_SELECTOR,
-                                "body > app-root > app-layouts > main > div > app-manage-select-number > "
-                                "app-select-number > div.filter-table-fm > div:nth-child(2) > "
-                                "app-table-common > app-pagination > div > button:nth-child(7)"
-                            )
-                            is_disabled = (
-                                next_btn.get_attribute("disabled")
-                                or "disabled" in (next_btn.get_attribute("class") or "")
-                                or not next_btn.is_enabled()
-                            )
-                            if is_disabled:
-                                add_log(source, f"Hết trang! {page_number} trang, {numbers_found_current} số")
-                                break
                             driver.execute_script("arguments[0].scrollIntoView(true);", next_btn)
                             time.sleep(0.5)
                             driver.execute_script("arguments[0].click();", next_btn)
                             time.sleep(3)
                             page_number += 1
-                        except NoSuchElementException:
-                            break
                         except StaleElementReferenceException:
                             time.sleep(2)
                             continue
                         except Exception as e:
                             add_log(source, f"Lỗi click trang: {str(e)[:50]}")
+                            break
                     if numbers_found_current > 0:
                         add_log(source, f"Pattern {pattern}: {numbers_found_current} số ({page_number} trang)")
             except Exception as e:
@@ -618,23 +700,17 @@ def run_crawl_mobifone(patterns):
 
             with lock:
                 state['found_count'] = len(all_results)
-                state['results'] = all_results.copy()
 
-        if driver:
-            try: driver.quit()
-            except: pass
         if all_results:
-            out = os.path.join(RESULTS_DIR, 'mobifone_numbers.csv')
+            out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
             pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
             add_log(source, f"Đã lưu {len(all_results)} số!")
         add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
     except Exception as e:
         with lock: state['error'] = str(e)
         add_log(source, f"LỖI: {str(e)}")
-        if 'driver' in locals() and driver:
-            try: driver.quit()
-            except: pass
     finally:
+        _safe_quit(driver)
         with lock: state['is_running'] = False
 
 
@@ -679,8 +755,7 @@ class DriverPool:
                 d.current_url
                 return d
             except Exception:
-                try: d.quit()
-                except: pass
+                _safe_quit(d)
                 new_d = _stl_create_driver()
                 with self.lock:
                     if d in self.all_drivers: self.all_drivers.remove(d)
@@ -695,51 +770,45 @@ class DriverPool:
                 driver.delete_all_cookies()
                 self.available.put(driver)
             except Exception:
-                try: driver.quit()
-                except: pass
+                _safe_quit(driver)
                 try:
                     new_d = _stl_create_driver()
                     self.available.put(new_d)
                     with self.lock:
                         if driver in self.all_drivers: self.all_drivers.remove(driver)
                         self.all_drivers.append(new_d)
-                except: pass
+                except Exception:
+                    pass
 
     def shutdown(self):
         for d in self.all_drivers:
-            try: d.quit()
-            except: pass
+            _safe_quit(d)
         self.all_drivers.clear()
         self._initialized = False
         while not self.available.empty():
             try: self.available.get_nowait()
-            except: break
+            except queue.Empty: break
 
 
 def _stl_create_driver():
-    opts = Options()
-    for arg in [
-        "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
-        "--disable-extensions", "--disable-infobars",
-        "--blink-settings=imagesEnabled=false", "--disable-notifications",
-        "--headless=new", "--disable-logging", "--disable-background-networking",
-        "--disable-default-apps", "--disable-sync", "--disable-translate",
-        "--metrics-recording-only", "--mute-audio", "--no-first-run",
-    ]:
-        opts.add_argument(arg)
-    opts.page_load_strategy = 'eager'
-    prefs = {
-        "profile.managed_default_content_settings.images": 2,
-        "profile.default_content_setting_values.notifications": 2,
-        "profile.managed_default_content_settings.plugins": 2,
-        "profile.managed_default_content_settings.popups": 2,
-    }
-    opts.add_experimental_option("prefs", prefs)
-    service = Service(get_driver_path())
-    driver = webdriver.Chrome(service=service, options=opts)
-    driver.set_page_load_timeout(20)
-    driver.implicitly_wait(1)
-    return driver
+    return _create_chrome_driver(
+        extra_args=[
+            "--disable-extensions", "--disable-infobars",
+            "--blink-settings=imagesEnabled=false", "--disable-notifications",
+            "--disable-logging", "--disable-background-networking",
+            "--disable-default-apps", "--disable-sync", "--disable-translate",
+            "--metrics-recording-only", "--mute-audio", "--no-first-run",
+        ],
+        prefs={
+            "profile.managed_default_content_settings.images": 2,
+            "profile.default_content_setting_values.notifications": 2,
+            "profile.managed_default_content_settings.plugins": 2,
+            "profile.managed_default_content_settings.popups": 2,
+        },
+        page_load_strategy='eager',
+        page_load_timeout=20,
+        implicit_wait=1,
+    )
 
 
 def _stl_extract_phones(driver):
@@ -789,7 +858,7 @@ def _stl_search_url(driver, search_url):
             result_text = el.text.strip()
             if result_text:
                 add_log('simthanglong', f"◉ {search_url.split('/')[-1]}: {result_text}")
-                nums = _re.findall(r'\d+', result_text)
+                nums = re.findall(r'\d+', result_text)
                 if nums: total_count = int(nums[0])
         except (TimeoutException, Exception):
             pass
@@ -800,8 +869,10 @@ def _stl_search_url(driver, search_url):
         all_phones.extend(page_phones)
         add_log('simthanglong', f"  Trang 1: {len(page_phones)} số")
 
-        max_pages = 100; consecutive_empty = 0
-        while current_page < max_pages:
+        consecutive_empty = 0
+        while current_page < MAX_PAGES:
+            if _stop_requested('simthanglong'):
+                break
             current_page += 1
             next_url = f"{search_url}?p={current_page}"
             try:
@@ -847,11 +918,15 @@ def _stl_search_with_retry(driver, search_pattern):
 
 def _stl_crawl_pattern(pattern, prefixes=None):
     global stl_driver_pool
+    if _stop_requested('simthanglong'):
+        return []
     driver = None; found = set()
     try:
         driver = stl_driver_pool.get_driver() if stl_driver_pool else _stl_create_driver()
         if prefixes and len(prefixes) > 0:
             for prefix in prefixes:
+                if _stop_requested('simthanglong'):
+                    break
                 search_pattern = (
                     f"{prefix}*{pattern}" if '*' not in prefix and '*' not in pattern
                     else f"{prefix}{pattern}"
@@ -877,9 +952,8 @@ def _stl_crawl_pattern(pattern, prefixes=None):
     finally:
         if driver and stl_driver_pool:
             stl_driver_pool.release_driver(driver)
-        elif driver:
-            try: driver.quit()
-            except: pass
+        else:
+            _safe_quit(driver)
     return list(found)
 
 
@@ -888,7 +962,7 @@ def run_crawl_simthanglong(patterns, prefixes=None):
     source = 'simthanglong'
     state = crawl_states[source]; lock = crawl_locks[source]
     with lock:
-        state.update(_make_state())
+        state.update(_make_state(source))
         state['is_running'] = True
         state['total'] = len(patterns)
 
@@ -928,13 +1002,12 @@ def run_crawl_simthanglong(patterns, prefixes=None):
                     with lock:
                         state['progress'] = completed
                         state['found_count'] = len(all_results)
-                        state['results'] = list(all_results)
                 except Exception as e:
                     add_log(source, f"✗ Lỗi pattern {pat}: {str(e)}")
 
         final = list(all_results)
         if final:
-            out = os.path.join(RESULTS_DIR, 'simthanglong_numbers.csv')
+            out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
             pd.DataFrame({'Số điện thoại': final}).to_csv(out, index=False)
             add_log(source, f"💾 Đã lưu {len(final)} số!")
         add_log(source, f"🎉 HOÀN THÀNH! Tổng: {len(final)}")
@@ -950,6 +1023,181 @@ def run_crawl_simthanglong(patterns, prefixes=None):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+#  CHECK – Kiểm tra số trên simthanglong.vn (requests + BeautifulSoup)
+# ══════════════════════════════════════════════════════════════════════════════
+
+CHECK_DEFAULT_CONCURRENCY = 20
+CHECK_DEFAULT_BATCH_SIZE  = 50
+CHECK_TIMEOUT             = 3
+CHECK_RETRY               = 1
+
+_CHECK_USER_AGENTS = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
+)
+
+_check_session = requests.Session()
+_check_session.mount('https://', requests.adapters.HTTPAdapter(
+    pool_connections=30, pool_maxsize=30, max_retries=0
+))
+_check_session.mount('http://', requests.adapters.HTTPAdapter(
+    pool_connections=30, pool_maxsize=30, max_retries=0
+))
+
+
+def _check_one_phone(phone_number):
+    """Check a single number on simthanglong.vn. Returns dict with phone/price/status/success."""
+    url = f"https://simthanglong.vn/{phone_number}"
+    headers = {
+        'User-Agent': random.choice(_CHECK_USER_AGENTS),
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Encoding': 'gzip, deflate',
+        'Connection': 'keep-alive',
+    }
+    for _ in range(CHECK_RETRY):
+        try:
+            resp = _check_session.get(url, headers=headers, timeout=CHECK_TIMEOUT)
+            if resp.status_code == 404:
+                return {"phone": phone_number, "price": "Không có", "status": "Không tồn tại", "success": True}
+            if resp.status_code == 429:
+                time.sleep(1); continue
+            if resp.status_code != 200:
+                continue
+
+            html = resp.text
+            soup = BeautifulSoup(html, 'html.parser')
+            title = soup.find('title')
+            title_text = title.text if title else ""
+
+            if phone_number not in title_text and phone_number.lstrip('0') not in title_text:
+                return {"phone": phone_number, "price": "Không có", "status": "Không tồn tại", "success": True}
+
+            if soup.select_one("form#formOrder"):
+                price = "N/A"
+                pe = soup.select_one("div#price-value")
+                if pe:
+                    price = pe.text.strip()
+                else:
+                    m = re.search(r'[\d,.]+\s*₫', html)
+                    if m: price = m.group(0)
+                return {"phone": phone_number, "price": price, "status": "Tồn tại", "success": True}
+
+            if soup.select_one("section.sim-da-ban") or soup.select_one(".sim-da-ban"):
+                return {"phone": phone_number, "price": "Đã bán", "status": "Đã bán", "success": True}
+
+            main = soup.select_one("main#contents")
+            if main:
+                mtext = main.get_text().lower()
+                if "đã bán" in mtext or "sim đã bán" in mtext:
+                    return {"phone": phone_number, "price": "Đã bán", "status": "Đã bán", "success": True}
+
+            if "₫" in html:
+                return {"phone": phone_number, "price": "Có giá", "status": "Tồn tại", "success": True}
+            return {"phone": phone_number, "price": "N/A", "status": "Không xác định", "success": True}
+        except Exception:
+            continue
+    return {"phone": phone_number, "price": "Lỗi", "status": "Lỗi", "success": False}
+
+
+def _check_process_batch(batch, concurrency):
+    results = []
+    exists = sold = errors = 0
+    source = 'check'
+    with ThreadPoolExecutor(max_workers=concurrency) as ex:
+        future_map = {ex.submit(_check_one_phone, ph): ph for ph in batch}
+        done, not_done = futures_wait(future_map.keys(), timeout=60, return_when=ALL_COMPLETED)
+        for fut in done:
+            phone = future_map[fut]
+            try:
+                r = fut.result(timeout=1)
+            except Exception as e:
+                r = {"phone": phone, "price": f"Lỗi: {e}", "status": "Lỗi", "success": False}
+            results.append(r)
+            status = r['status']
+            if status == "Tồn tại":
+                exists += 1
+                add_log(source, f"✅ {phone} - {status} ({r['price']})")
+            elif status == "Đã bán":
+                sold += 1
+                add_log(source, f"❌ {phone} - {status}")
+            elif status == "Lỗi":
+                errors += 1
+                add_log(source, f"⚠️ {phone} - {status}")
+            else:
+                add_log(source, f"❓ {phone} - {status}")
+        for fut in not_done:
+            phone = future_map[fut]
+            fut.cancel()
+            results.append({"phone": phone, "price": "Timeout", "status": "Lỗi", "success": False})
+            errors += 1
+            add_log(source, f"⏰ {phone} - Timeout")
+
+    # Batched state update
+    state = crawl_states[source]; lock = crawl_locks[source]
+    with lock:
+        state['progress'] += len(results)
+        state['exists_count'] += exists
+        state['sold_count'] += sold
+        state['error_count'] += errors
+        if batch:
+            state['current_phone'] = batch[-1]
+    return results
+
+
+def run_check_phones(phones, only_existing=True, concurrency=CHECK_DEFAULT_CONCURRENCY,
+                     batch_size=CHECK_DEFAULT_BATCH_SIZE):
+    source = 'check'
+    state = crawl_states[source]; lock = crawl_locks[source]
+    with lock:
+        state.update(_make_state(source))
+        state['is_running'] = True
+        state['total'] = len(phones)
+
+    add_log(source, f"🔍 Bắt đầu kiểm tra {len(phones)} số (concurrency={concurrency}, batch={batch_size})")
+    all_results = []
+    try:
+        total = len(phones)
+        batch_count = (total + batch_size - 1) // batch_size
+        for bi in range(batch_count):
+            with lock:
+                if state['stop_requested']:
+                    add_log(source, "🛑 Đã dừng theo yêu cầu")
+                    break
+            start = bi * batch_size
+            batch = phones[start:start + batch_size]
+            add_log(source, f"📦 Batch {bi+1}/{batch_count} (số {start+1}–{start+len(batch)})")
+            all_results.extend(_check_process_batch(batch, concurrency))
+
+        # Filter + save
+        if only_existing:
+            to_save = [r for r in all_results if r.get('status') == "Tồn tại"]
+        else:
+            to_save = all_results
+
+        out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
+        if to_save:
+            df = pd.DataFrame([
+                {"Số điện thoại": r["phone"], "Giá bán": r["price"], "Trạng thái": r["status"]}
+                for r in to_save
+            ])
+            df.to_csv(out, index=False, encoding='utf-8-sig', quoting=csv.QUOTE_ALL)
+            add_log(source, f"💾 Đã lưu {len(to_save)} số → {RESULT_FILES[source]}")
+
+        with lock:
+            state['results'] = to_save[-200:]
+        add_log(source, (
+            f"✅ Hoàn thành! Tồn tại: {state['exists_count']}, "
+            f"Đã bán: {state['sold_count']}, Lỗi: {state['error_count']}"
+        ))
+    except Exception as e:
+        with lock: state['error'] = str(e)
+        add_log(source, f"❌ LỖI: {str(e)}")
+    finally:
+        with lock: state['is_running'] = False
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 #  FLASK ROUTES – Unified
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -961,18 +1209,54 @@ def index():
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
     source = request.args.get('source', 'vinaphone')
+    if not _valid_source(source):
+        return jsonify({'error': f'Nguồn không hợp lệ: {source}'}), 400
     if 'file' not in request.files:
         return jsonify({'error': 'Không có file được gửi lên'}), 400
     file = request.files['file']
     if file.filename == '':
         return jsonify({'error': 'Không có file được chọn'}), 400
-    if not file.filename.endswith('.csv'):
+    if not file.filename.lower().endswith('.csv'):
         return jsonify({'error': 'Chỉ hỗ trợ file CSV'}), 400
+
+    # Read with encoding fallback (handles UTF-8 BOM and legacy encodings)
+    raw = file.read()
+    content = None
+    for enc in ('utf-8-sig', 'utf-8', 'latin-1', 'cp1252'):
+        try:
+            content = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if content is None:
+        return jsonify({'error': 'Không thể đọc file – encoding không hỗ trợ'}), 400
+
+    # Persist for audit/debug
     filepath = os.path.join(UPLOAD_DIR, f'{source}_input.csv')
-    file.save(filepath)
     try:
-        df = pd.read_csv(filepath, dtype=str)
-        patterns = df.iloc[:, 0].tolist()
+        with open(filepath, 'w', encoding='utf-8') as f:
+            f.write(content)
+    except Exception:
+        pass
+
+    try:
+        df = pd.read_csv(StringIO(content), dtype=str)
+        if df.empty:
+            return jsonify({'error': 'File CSV rỗng'}), 400
+
+        if source == 'check':
+            phone_col = None
+            for col in ('Số điện thoại', 'Phone', 'phone', 'SDT', 'sdt', 'so_dien_thoai', 'mobile'):
+                if col in df.columns:
+                    phone_col = col; break
+            if phone_col is None:
+                phone_col = df.columns[0]
+            phones = df[phone_col].astype(str).str.strip().tolist()
+            phones = [p for p in phones if p and p.lower() != 'nan' and len(p) >= 9]
+            return jsonify({'success': True, 'phones': phones, 'count': len(phones)})
+
+        patterns = df.iloc[:, 0].astype(str).str.strip().tolist()
+        patterns = [p for p in patterns if p and p.lower() != 'nan']
         return jsonify({'success': True, 'patterns': patterns, 'count': len(patterns)})
     except Exception as e:
         return jsonify({'error': f'Lỗi đọc file: {str(e)}'}), 400
@@ -987,43 +1271,61 @@ def start_crawl():
 
     state = crawl_states[source]
     if state['is_running']:
-        return jsonify({'error': 'Đang có tiến trình crawl đang chạy'}), 400
-
-    patterns   = data.get('patterns', [])
-    prefixes   = data.get('prefixes', [])
-    plan_types = data.get('plan_types', ['Trả trước', 'Trả sau'])
-
-    if not patterns:
-        return jsonify({'error': 'Không có patterns để crawl'}), 400
+        return jsonify({'error': 'Đang có tiến trình đang chạy'}), 400
 
     # Reset stop flag
     with crawl_locks[source]:
         crawl_states[source]['stop_requested'] = False
 
-    if source == 'vinaphone':
-        if not prefixes:
-            return jsonify({'error': 'Vui lòng chọn đầu số'}), 400
-        if not plan_types:
-            return jsonify({'error': 'Vui lòng chọn ít nhất một loại hình'}), 400
-        t = threading.Thread(target=run_crawl_vinaphone, args=(patterns, prefixes, plan_types))
-    elif source == 'mobifone':
-        t = threading.Thread(target=run_crawl_mobifone, args=(patterns,))
-    else:  # simthanglong
-        if not prefixes:
-            return jsonify({'error': 'Vui lòng nhập đầu số'}), 400
-        t = threading.Thread(target=run_crawl_simthanglong, args=(patterns, prefixes))
+    if source == 'check':
+        phones = data.get('phones', [])
+        if not phones:
+            return jsonify({'error': 'Không có số điện thoại để kiểm tra'}), 400
+        only_existing = bool(data.get('only_existing', True))
+        try:
+            concurrency = max(1, min(50, int(data.get('concurrency', CHECK_DEFAULT_CONCURRENCY))))
+            batch_size  = max(1, min(500, int(data.get('batch_size',  CHECK_DEFAULT_BATCH_SIZE))))
+        except (TypeError, ValueError):
+            concurrency = CHECK_DEFAULT_CONCURRENCY
+            batch_size  = CHECK_DEFAULT_BATCH_SIZE
+        t = threading.Thread(
+            target=run_check_phones,
+            args=(phones, only_existing, concurrency, batch_size),
+        )
+    else:
+        patterns   = data.get('patterns', [])
+        prefixes   = data.get('prefixes', [])
+        plan_types = data.get('plan_types', ['Trả trước', 'Trả sau'])
+        if not patterns:
+            return jsonify({'error': 'Không có patterns để crawl'}), 400
+
+        if source == 'vinaphone':
+            if not prefixes:
+                return jsonify({'error': 'Vui lòng chọn đầu số'}), 400
+            if not plan_types:
+                return jsonify({'error': 'Vui lòng chọn ít nhất một loại hình'}), 400
+            t = threading.Thread(target=run_crawl_vinaphone, args=(patterns, prefixes, plan_types))
+        elif source == 'mobifone':
+            t = threading.Thread(target=run_crawl_mobifone, args=(patterns,))
+        else:  # simthanglong
+            if not prefixes:
+                return jsonify({'error': 'Vui lòng nhập đầu số'}), 400
+            t = threading.Thread(target=run_crawl_simthanglong, args=(patterns, prefixes))
 
     t.daemon = True
     t.start()
-    return jsonify({'success': True, 'message': f'Đã bắt đầu crawl từ {source}'})
+    return jsonify({'success': True, 'message': f'Đã bắt đầu từ {source}'})
 
 
 @app.route('/api/stop', methods=['POST'])
 def stop_crawl():
-    source = request.args.get('source', request.json.get('source', 'vinaphone') if request.is_json else 'vinaphone')
-    state = crawl_states.get(source)
-    if not state:
+    source = request.args.get('source')
+    if not source and request.is_json:
+        source = (request.json or {}).get('source')
+    source = source or 'vinaphone'
+    if not _valid_source(source):
         return jsonify({'error': 'Nguồn không hợp lệ'}), 400
+    state = crawl_states[source]
     if not state['is_running']:
         return jsonify({'error': 'Không có tiến trình nào đang chạy'}), 400
     with crawl_locks[source]:
@@ -1044,39 +1346,34 @@ def get_status():
 @app.route('/api/download')
 def download_results():
     source = request.args.get('source', 'vinaphone')
-    file_map = {
-        'vinaphone':    'vinaphone_numbers.csv',
-        'mobifone':     'mobifone_numbers.csv',
-        'simthanglong': 'simthanglong_numbers.csv',
-    }
-    filename = file_map.get(source, 'results.csv')
+    if not _valid_source(source):
+        return jsonify({'error': 'Nguồn không hợp lệ'}), 400
+    filename = RESULT_FILES[source]
     output_path = os.path.join(RESULTS_DIR, filename)
-    if os.path.exists(output_path):
-        try:
-            df_count = pd.read_csv(output_path)
-            count = len(df_count)
-        except Exception:
-            count = 0
+    if not os.path.exists(output_path):
+        return jsonify({'error': 'Không có file kết quả'}), 404
+    count = _count_csv_rows(output_path)
+    if source == 'check':
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        download_name = f'checked_phones_{count}_{timestamp}.csv'
+    else:
         download_name = f'phone_numbers_{count}.csv'
-        return send_file(output_path, as_attachment=True, download_name=download_name)
-    return jsonify({'error': 'Không có file kết quả'}), 404
+    return send_file(output_path, as_attachment=True, download_name=download_name)
 
 
-@app.route('/api/clear')
+@app.route('/api/clear', methods=['POST', 'DELETE', 'GET'])
 def clear_results():
     source = request.args.get('source', 'vinaphone')
     if not _valid_source(source):
         return jsonify({'error': 'Nguồn không hợp lệ'}), 400
-    file_map = {
-        'vinaphone':    'vinaphone_numbers.csv',
-        'mobifone':     'mobifone_numbers.csv',
-        'simthanglong': 'simthanglong_numbers.csv',
-    }
-    output_path = os.path.join(RESULTS_DIR, file_map[source])
+    output_path = os.path.join(RESULTS_DIR, RESULT_FILES[source])
     if os.path.exists(output_path):
-        os.remove(output_path)
+        try:
+            os.remove(output_path)
+        except OSError as e:
+            return jsonify({'error': f'Không xóa được file: {e}'}), 500
     with crawl_locks[source]:
-        crawl_states[source] = _make_state()
+        crawl_states[source] = _make_state(source)
     return jsonify({'success': True})
 
 

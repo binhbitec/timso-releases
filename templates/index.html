@@ -899,13 +899,13 @@
                         <button class="btn btn-primary btn-sm" id="addPatternBtn">Thêm</button>
                     </div>
 
-                    <div id="patternsContainer" style="display: none;">
+                    <div id="patternsContainer" class="hidden">
                         <div class="patterns-count"><span id="patternCount">0</span> tổ hợp số</div>
                         <div class="patterns-preview" id="patternsPreview"></div>
                     </div>
 
                     <!-- Prefix for Vinaphone -->
-                    <div id="prefixContainer" class="prefix-section" style="display: none;">
+                    <div id="prefixContainer" class="prefix-section hidden">
                         <div class="prefix-label">🔢 Đầu số:</div>
                         <div class="prefix-grid" id="prefixSelector">
                             <button class="prefix-btn" data-prefix="091">091</button>
@@ -933,7 +933,7 @@
                     </div>
 
                     <!-- Prefix for Simthanglong -->
-                    <div id="simthanglongPrefixContainer" class="prefix-section" style="display: none;">
+                    <div id="simthanglongPrefixContainer" class="prefix-section hidden">
                         <div class="prefix-label">🔢 Đầu số Simthanglong:</div>
                         <div class="upload-row" style="margin-bottom: 12px;">
                             <div class="upload-zone" id="simUploadZone" role="button" tabindex="0"
@@ -998,7 +998,7 @@
 
                     <!-- Actions -->
                     <div class="action-buttons">
-                        <button class="btn btn-warning" id="stopBtn" style="display:none" aria-label="Dừng thu thập">
+                        <button class="btn btn-warning hidden" id="stopBtn" aria-label="Dừng thu thập">
                             ⏸️ Dừng
                         </button>
                         <button class="btn btn-success" id="downloadBtn" disabled aria-label="Tải kết quả">
@@ -1169,32 +1169,49 @@
             btn.classList.remove('btn-loading');
         }
 
-        // Optimized log rendering: only append NEW logs
+        // Show/hide helper (replaces inline style.display)
+        function setVisible(el, shown) {
+            if (!el) return;
+            el.classList.toggle('hidden', !shown);
+        }
+
+        // Reset file <input> so re-selecting the same file triggers change event
+        function resetFileInput(inputEl) {
+            if (inputEl) inputEl.value = '';
+        }
+
+        // Truly incremental log rendering — append only new entries using log_sequence
+        const LOG_RENDER_CAP = 250;
         let lastCrawlLogSeq = -1;
         let lastCheckLogSeq = -1;
 
+        function _buildLogFragment(logs) {
+            const frag = document.createDocumentFragment();
+            for (const log of logs) {
+                const entry = document.createElement('div');
+                entry.className = 'log-entry';
+                entry.textContent = log;
+                frag.appendChild(entry);
+            }
+            return frag;
+        }
+
         function renderLogsIncremental(container, logs, lastSeq, newSeq) {
-            if (!logs || logs.length === 0) return lastSeq;
-            if (newSeq === lastSeq) return lastSeq; // no new logs
-            if (newSeq < lastSeq) {
-                // logs were reset (sequence went back to 0), rebuild
-                container.innerHTML = '';
-                logs.forEach(log => {
-                    const entry = document.createElement('div');
-                    entry.className = 'log-entry';
-                    entry.textContent = log;
-                    container.appendChild(entry);
-                });
+            if (!logs) return lastSeq;
+            if (newSeq === lastSeq && container.childElementCount === logs.length) return lastSeq;
+
+            const needsRebuild = newSeq < lastSeq || lastSeq < 0 || container.childElementCount === 0;
+            if (needsRebuild) {
+                container.textContent = '';
+                container.appendChild(_buildLogFragment(logs));
             } else {
-                // append only new logs (backend already trimmed to last 100)
-                // Re-render all visible logs to ensure accuracy
-                container.innerHTML = '';
-                logs.forEach(log => {
-                    const entry = document.createElement('div');
-                    entry.className = 'log-entry';
-                    entry.textContent = log;
-                    container.appendChild(entry);
-                });
+                const appendCount = Math.min(logs.length, newSeq - lastSeq);
+                if (appendCount > 0) {
+                    container.appendChild(_buildLogFragment(logs.slice(-appendCount)));
+                    while (container.childElementCount > LOG_RENDER_CAP) {
+                        container.removeChild(container.firstChild);
+                    }
+                }
             }
             container.scrollTop = container.scrollHeight;
             return newSeq;
@@ -1251,19 +1268,11 @@
         // ============== SOURCE SELECTOR ==============
         sourceSelector.addEventListener('change', (e) => {
             currentSource = e.target.value;
-            if (currentSource === 'mobifone') {
-                prefixContainer.style.display = 'none';
-                simthanglongPrefixContainer.style.display = 'none';
-                addLog('📱 Nguồn: Mobifone');
-            } else if (currentSource === 'simthanglong') {
-                prefixContainer.style.display = 'none';
-                simthanglongPrefixContainer.style.display = 'block';
-                addLog('📱 Nguồn: Simthanglong');
-            } else {
-                prefixContainer.style.display = 'block';
-                simthanglongPrefixContainer.style.display = 'none';
-                addLog('📱 Nguồn: Vinaphone');
-            }
+            const isVina = currentSource === 'vinaphone';
+            const isStl  = currentSource === 'simthanglong';
+            setVisible(prefixContainer, isVina);
+            setVisible(simthanglongPrefixContainer, isStl);
+            addLog(`📱 Nguồn: ${currentSource.charAt(0).toUpperCase() + currentSource.slice(1)}`);
         });
 
         // ============== FILE UPLOAD (CRAWL TAB) ==============
@@ -1304,6 +1313,8 @@
                 }
             } catch (error) {
                 showToast('Lỗi tải file: ' + error.message, 'error');
+            } finally {
+                resetFileInput(fileInput);
             }
         }
 
@@ -1340,11 +1351,7 @@
                 if (data.success) {
                     const existing = simthanglongPrefixInput.value.trim();
                     const newPrefixes = data.patterns.join(', ');
-                    if (existing) {
-                        simthanglongPrefixInput.value = existing + ', ' + newPrefixes;
-                    } else {
-                        simthanglongPrefixInput.value = newPrefixes;
-                    }
+                    simthanglongPrefixInput.value = existing ? existing + ', ' + newPrefixes : newPrefixes;
                     updateSelectedPrefixes();
                     showToast(`Tải ${data.count} đầu số thành công`, 'success');
                     addLog(`✅ Tải ${data.count} đầu số từ CSV`);
@@ -1353,6 +1360,8 @@
                 }
             } catch (error) {
                 showToast('Lỗi kết nối server: ' + error.message, 'error');
+            } finally {
+                resetFileInput(simFileInput);
             }
         }
 
@@ -1382,14 +1391,22 @@
 
         function updatePatternsUI() {
             patternCount.textContent = patterns.length;
-            patternsPreview.innerHTML = '';
+            patternsPreview.textContent = '';
+            const frag = document.createDocumentFragment();
             patterns.forEach((p, index) => {
                 const tag = document.createElement('span');
                 tag.className = 'pattern-tag';
-                tag.innerHTML = `${p} <span class="pattern-remove" onclick="removePattern(${index})" title="Xóa">&times;</span>`;
-                patternsPreview.appendChild(tag);
+                tag.appendChild(document.createTextNode(p + ' '));
+                const rm = document.createElement('span');
+                rm.className = 'pattern-remove';
+                rm.title = 'Xóa';
+                rm.textContent = '×';
+                rm.addEventListener('click', () => removePattern(index));
+                tag.appendChild(rm);
+                frag.appendChild(tag);
             });
-            patternsContainer.style.display = patterns.length > 0 ? 'block' : 'none';
+            patternsPreview.appendChild(frag);
+            setVisible(patternsContainer, patterns.length > 0);
             startBtn.disabled = patterns.length === 0;
         }
 
@@ -1495,7 +1512,7 @@
                     startTime = Date.now();
                     lastCrawlLogSeq = -1;
                     downloadBtn.disabled = true;
-                    stopBtn.style.display = '';
+                    setVisible(stopBtn, true);
                     stopBtn.disabled = false;
                     stopBtn.textContent = '⏸️ Dừng';
                     startStatusPolling();
@@ -1514,10 +1531,12 @@
 
         // ============== STATUS POLLING (CRAWL) ==============
         function startStatusPolling() {
+            if (statusInterval) clearInterval(statusInterval);
             statusInterval = setInterval(fetchStatus, 1500);
         }
 
         function startElapsedTimer() {
+            if (elapsedInterval) clearInterval(elapsedInterval);
             elapsedInterval = setInterval(() => {
                 if (startTime) {
                     const seconds = Math.floor((Date.now() - startTime) / 1000);
@@ -1526,6 +1545,13 @@
                     elapsed.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
                 }
             }, 1000);
+        }
+
+        const BASE_DOC_TITLE = '📱 Tìm Số Điện Thoại';
+        function updateDocumentTitle(percent, running) {
+            document.title = running
+                ? `(${percent}%) ${BASE_DOC_TITLE}`
+                : BASE_DOC_TITLE;
         }
 
         async function fetchStatus() {
@@ -1546,22 +1572,24 @@
                 statusBadge.className = 'status-badge status-done';
                 statusBadge.textContent = data.stop_requested ? '🛑 Đã dừng' : '✅ Xong';
                 downloadBtn.disabled = false;
-                stopBtn.style.display = 'none';
+                setVisible(stopBtn, false);
                 clearButtonLoading(startBtn);
                 startBtn.disabled = false;
+                if (isRunning) {
+                    showToast(
+                        data.stop_requested
+                            ? `Đã dừng! Đã tìm được ${data.found_count} số`
+                            : `Hoàn thành! Tìm thấy ${data.found_count} số`,
+                        'success'
+                    );
+                }
                 isRunning = false;
-                clearInterval(statusInterval);
-                clearInterval(elapsedInterval);
-                showToast(
-                    data.stop_requested
-                        ? `Đã dừng! Đã tìm được ${data.found_count} số`
-                        : `Hoàn thành! Tìm thấy ${data.found_count} số`,
-                    'success'
-                );
+                if (statusInterval) { clearInterval(statusInterval); statusInterval = null; }
+                if (elapsedInterval) { clearInterval(elapsedInterval); elapsedInterval = null; }
             } else {
                 statusBadge.className = 'status-badge status-idle';
                 statusBadge.textContent = 'Chờ';
-                stopBtn.style.display = 'none';
+                setVisible(stopBtn, false);
             }
 
             const percent = data.total > 0 ? Math.round((data.progress / data.total) * 100) : 0;
@@ -1571,9 +1599,10 @@
             progressPercent.textContent = percent + '%';
             currentPattern.textContent = data.current_pattern || '--';
             foundCount.textContent = data.found_count;
+            updateDocumentTitle(percent, !!data.is_running);
 
-            renderLogsIncremental(logContainer, data.logs, lastCrawlLogSeq, data.log_sequence ?? lastCrawlLogSeq + 1);
-            lastCrawlLogSeq = data.log_sequence ?? lastCrawlLogSeq + 1;
+            const nextSeq = data.log_sequence ?? lastCrawlLogSeq + 1;
+            lastCrawlLogSeq = renderLogsIncremental(logContainer, data.logs, lastCrawlLogSeq, nextSeq);
         }
 
         function addLog(message) {
@@ -1593,7 +1622,7 @@
             stopBtn.disabled = true;
             stopBtn.textContent = '⏳ Đang dừng...';
             try {
-                const res = await fetch(getApiBase() + '/api/stop', { method: 'POST' });
+                const res = await fetch(getApiBase() + '/api/stop?source=' + currentSource, { method: 'POST' });
                 const data = await res.json();
                 if (data.success) {
                     showToast('Đã gửi lệnh dừng – chờ tổ hợp hiện tại xong...', 'info');
@@ -1613,9 +1642,9 @@
         clearBtn.addEventListener('click', async () => {
             if (!confirm('Xóa tất cả kết quả?')) return;
             try {
-                await fetch(getApiBase() + '/api/clear?source=' + currentSource);
+                await fetch(getApiBase() + '/api/clear?source=' + currentSource, { method: 'POST' });
                 patterns = [];
-                patternsContainer.style.display = 'none';
+                setVisible(patternsContainer, false);
                 startBtn.disabled = true;
                 downloadBtn.disabled = true;
                 progressFill.style.width = '0%';
@@ -1627,10 +1656,15 @@
                 elapsed.textContent = '00:00';
                 statusBadge.className = 'status-badge status-idle';
                 statusBadge.textContent = 'Chờ';
-                logContainer.innerHTML = '<div class="log-entry">Sẵn sàng...</div>';
-                stopBtn.style.display = 'none';
+                logContainer.textContent = '';
+                const idleEntry = document.createElement('div');
+                idleEntry.className = 'log-entry';
+                idleEntry.textContent = 'Sẵn sàng...';
+                logContainer.appendChild(idleEntry);
+                setVisible(stopBtn, false);
                 lastCrawlLogSeq = -1;
                 startTime = null;
+                updateDocumentTitle(0, false);
                 showToast('Đã xóa kết quả', 'info');
             } catch (error) {
                 showToast('Lỗi: ' + error.message, 'error');
@@ -1641,16 +1675,8 @@
         fetchStatus();
 
         function initializePrefixContainer() {
-            if (currentSource === 'vinaphone') {
-                prefixContainer.style.display = 'block';
-                simthanglongPrefixContainer.style.display = 'none';
-            } else if (currentSource === 'simthanglong') {
-                prefixContainer.style.display = 'none';
-                simthanglongPrefixContainer.style.display = 'block';
-            } else {
-                prefixContainer.style.display = 'none';
-                simthanglongPrefixContainer.style.display = 'none';
-            }
+            setVisible(prefixContainer, currentSource === 'vinaphone');
+            setVisible(simthanglongPrefixContainer, currentSource === 'simthanglong');
             updateSelectedPrefixes();
         }
         initializePrefixContainer();
@@ -1737,7 +1763,7 @@
                     checkPhones = data.phones;
                     checkPhoneCount.textContent = data.count;
                     const previewText = checkPhones.slice(0, 20).join(', ') + (checkPhones.length > 20 ? '...' : '');
-                    checkPhonesPreview.innerHTML = `<span>${previewText}</span>`;
+                    checkPhonesPreview.textContent = previewText;
                     checkFileInfo.classList.remove('hidden');
                     checkFileInfo.classList.add('mb-12');
                     startCheckBtn.disabled = false;
@@ -1748,6 +1774,8 @@
                 }
             } catch (error) {
                 showToast('Lỗi kết nối server check: ' + error.message, 'error');
+            } finally {
+                resetFileInput(checkFileInput);
             }
         }
 
@@ -1794,10 +1822,12 @@
 
         // ============== STATUS POLLING (CHECK) ==============
         function startCheckStatusPolling() {
+            if (checkStatusInterval) clearInterval(checkStatusInterval);
             checkStatusInterval = setInterval(fetchCheckStatus, 1500);
         }
 
         function startCheckElapsedTimer() {
+            if (checkElapsedInterval) clearInterval(checkElapsedInterval);
             checkElapsedInterval = setInterval(() => {
                 if (checkStartTime) {
                     const seconds = Math.floor((Date.now() - checkStartTime) / 1000);
@@ -1825,17 +1855,19 @@
                 checkStatusBadge.className = 'status-badge status-running';
                 checkStatusBadge.textContent = '🔄 Đang kiểm tra';
                 currentPhoneDisplay.classList.remove('hidden');
-            } else if (data.total > 0 && data.progress >= data.total) {
+            } else if (data.total > 0 && (data.progress >= data.total || data.stop_requested)) {
                 checkStatusBadge.className = 'status-badge status-done';
-                checkStatusBadge.textContent = '✅ Xong';
+                checkStatusBadge.textContent = data.stop_requested ? '🛑 Đã dừng' : '✅ Xong';
                 checkDownloadBtn.disabled = false;
                 clearButtonLoading(startCheckBtn);
                 startCheckBtn.disabled = false;
+                if (isCheckRunning) {
+                    showToast(`Kiểm tra xong! Còn tồn tại: ${data.exists_count || 0}`, 'success');
+                }
                 isCheckRunning = false;
                 currentPhoneDisplay.classList.add('hidden');
-                clearInterval(checkStatusInterval);
-                clearInterval(checkElapsedInterval);
-                showToast(`Kiểm tra xong! Còn tồn tại: ${data.exists_count || 0}`, 'success');
+                if (checkStatusInterval) { clearInterval(checkStatusInterval); checkStatusInterval = null; }
+                if (checkElapsedInterval) { clearInterval(checkElapsedInterval); checkElapsedInterval = null; }
             } else {
                 checkStatusBadge.className = 'status-badge status-idle';
                 checkStatusBadge.textContent = 'Chờ';
@@ -1856,9 +1888,10 @@
             checkExistsCount.textContent = data.exists_count || 0;
             checkSoldCount.textContent = data.sold_count || 0;
             checkErrorCount.textContent = data.error_count || 0;
+            updateDocumentTitle(percent, !!data.is_running);
 
-            renderLogsIncremental(checkLogContainer, data.logs, lastCheckLogSeq, data.log_sequence ?? lastCheckLogSeq + 1);
-            lastCheckLogSeq = data.log_sequence ?? lastCheckLogSeq + 1;
+            const nextSeq = data.log_sequence ?? lastCheckLogSeq + 1;
+            lastCheckLogSeq = renderLogsIncremental(checkLogContainer, data.logs, lastCheckLogSeq, nextSeq);
         }
 
         function addCheckLog(message) {
@@ -1877,7 +1910,7 @@
         checkClearBtn.addEventListener('click', async () => {
             if (!confirm('Xóa tất cả kết quả kiểm tra?')) return;
             try {
-                await fetch(CHECK_API_BASE + '/api/clear?source=check');
+                await fetch(CHECK_API_BASE + '/api/clear?source=check', { method: 'POST' });
                 checkPhones = [];
                 checkFileInfo.classList.add('hidden');
                 startCheckBtn.disabled = true;
@@ -1894,9 +1927,14 @@
                 checkElapsed.textContent = '00:00';
                 checkStatusBadge.className = 'status-badge status-idle';
                 checkStatusBadge.textContent = 'Chờ';
-                checkLogContainer.innerHTML = '<div class="log-entry">Sẵn sàng kiểm tra số...</div>';
+                checkLogContainer.textContent = '';
+                const idleEntry = document.createElement('div');
+                idleEntry.className = 'log-entry';
+                idleEntry.textContent = 'Sẵn sàng kiểm tra số...';
+                checkLogContainer.appendChild(idleEntry);
                 lastCheckLogSeq = -1;
                 checkStartTime = null;
+                updateDocumentTitle(0, false);
                 showToast('Đã xóa kết quả kiểm tra', 'info');
             } catch (error) {
                 showToast('Lỗi: ' + error.message, 'error');
