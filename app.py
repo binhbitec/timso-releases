@@ -558,6 +558,37 @@ def _mobi_create_driver():
     return _create_chrome_driver()
 
 
+MOBI_SEARCH_INPUT_SELECTORS = (
+    "div[id^='nz-tabs-'][id$='-tab-0'] input",
+    "nz-tabset input[type='text']",
+    "nz-tabset input",
+    ".ant-tabs-tabpane-active input",
+    "input[placeholder*='nhập' i]",
+    "input[placeholder*='tìm' i]",
+    "input[type='search']",
+    "input[type='text']",
+)
+
+
+def _mobi_find_search_input(wait):
+    """Try multiple selectors to find the Mobifone search input."""
+    last_err = None
+    for sel in MOBI_SEARCH_INPUT_SELECTORS:
+        try:
+            el = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, sel)))
+            if el.is_displayed():
+                return el, sel
+        except TimeoutException as e:
+            last_err = e
+            continue
+        except Exception as e:
+            last_err = e
+            continue
+    if last_err:
+        raise last_err
+    raise NoSuchElementException("Mobifone search input not found")
+
+
 def _mobi_find_next_button(driver):
     """Return (btn, is_disabled) or (None, None) using a chain of fallbacks."""
     selectors = [
@@ -613,22 +644,50 @@ def run_crawl_mobifone(patterns):
                 driver = _mobi_create_driver()
                 wait = WebDriverWait(driver, 15)
                 driver.get("https://chonso.mobifone.vn/so-dep")
-                time.sleep(4)
+                try:
+                    WebDriverWait(driver, 20).until(
+                        lambda d: any(
+                            d.find_elements(By.CSS_SELECTOR, sel)
+                            for sel in MOBI_SEARCH_INPUT_SELECTORS
+                        )
+                    )
+                except TimeoutException:
+                    add_log(source, "⚠️ Trang Mobifone tải chậm, tiếp tục thử...")
                 add_log(source, "Đã truy cập trang Mobifone")
             restart_counter += 1
 
-            try:
-                search_box = wait.until(EC.presence_of_element_located(
-                    (By.CSS_SELECTOR, "div#nz-tabs-0-tab-0 input")
-                ))
-                search_box.clear()
-                search_box.send_keys(str(pattern))
-                time.sleep(0.5)
-                search_box.send_keys(Keys.RETURN)
-                time.sleep(3)
-                add_log(source, f"Đã nhập pattern: {pattern}")
-            except Exception as e:
-                add_log(source, f"Lỗi tìm kiếm: {str(e)[:100]}")
+            search_ok = False
+            for attempt in range(1, 3):
+                try:
+                    search_box, sel_used = _mobi_find_search_input(wait)
+                    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", search_box)
+                    time.sleep(0.3)
+                    try:
+                        search_box.click()
+                    except (ElementNotInteractableException, ElementClickInterceptedException):
+                        driver.execute_script("arguments[0].click();", search_box)
+                    search_box.clear()
+                    driver.execute_script("arguments[0].value = '';", search_box)
+                    search_box.send_keys(str(pattern))
+                    time.sleep(0.5)
+                    search_box.send_keys(Keys.RETURN)
+                    time.sleep(3)
+                    add_log(source, f"Đã nhập pattern: {pattern} (selector: {sel_used})")
+                    search_ok = True
+                    break
+                except (TimeoutException, NoSuchElementException,
+                        StaleElementReferenceException, ElementNotInteractableException,
+                        ElementClickInterceptedException, WebDriverException) as e:
+                    err_msg = (str(e).strip().split('\n')[0])[:120] or "(empty)"
+                    add_log(source, f"Lỗi tìm kiếm (lần {attempt}, {type(e).__name__}): {err_msg}")
+                    if attempt == 1:
+                        try:
+                            driver.get("https://chonso.mobifone.vn/so-dep")
+                            time.sleep(2)
+                        except WebDriverException as nav_err:
+                            add_log(source, f"Không reload được trang: {type(nav_err).__name__}")
+                            break
+            if not search_ok:
                 continue
 
             numbers_found_current = 0
