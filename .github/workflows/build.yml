@@ -41,7 +41,11 @@ jobs:
           pip install pyinstaller
 
       - name: 🔨 Build with PyInstaller
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: |
+          chcp 65001
           python scripts/build_windows.py
 
       - name: 📋 List build output

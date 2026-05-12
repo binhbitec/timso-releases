@@ -11,6 +11,15 @@ import sys
 import subprocess
 import shutil
 
+# Fix Windows encoding issues (cp1252 doesn't support emoji/Vietnamese)
+os.environ['PYTHONUTF8'] = '1'
+if sys.platform == 'win32':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 APP_NAME = "TimSoDienThoai"
 ICON_FILE = "assets/app_icon.ico"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
