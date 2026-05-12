@@ -45,9 +45,7 @@ WizardSizePercent=110
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 
-; Architecture
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallMode=x64compatible
+
 
 ; Misc
 AllowNoIcons=yes
