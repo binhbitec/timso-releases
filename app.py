@@ -32,6 +32,8 @@ import random
 import re
 import queue
 import requests
+import uuid
+import json
 from bs4 import BeautifulSoup
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait, ALL_COMPLETED
 import webview
@@ -68,6 +70,57 @@ UPLOAD_DIR = os.path.join(APP_DATA_DIR, 'uploads')
 RESULTS_DIR = os.path.join(APP_DATA_DIR, 'results')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
+
+# ─── License Settings ──────────────────────────────────────────────────────────
+# TODO: Thay thế bằng URL API Google Sheets của Admin
+LICENSE_API_URL = "https://script.google.com/macros/s/AKfycbw5LEnMmzgXIki5XzihIYuzUlrKB1EgqkbbCDYRfeA6Idkyb4yqJdh5G_u9XWlAZEw/exec"
+LICENSE_FILE = os.path.join(APP_DATA_DIR, 'license.json')
+
+def get_machine_id():
+    # Lấy MAC address kết hợp với một chút OS info để tạo ID duy nhất cho máy
+    mac = uuid.getnode()
+    return f"{sys.platform}-{mac:012x}".upper()
+
+def get_saved_license():
+    if os.path.exists(LICENSE_FILE):
+        try:
+            with open(LICENSE_FILE, 'r') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return None
+
+def verify_license_online(key, machine_id):
+    if not LICENSE_API_URL or LICENSE_API_URL == "YOUR_GOOGLE_APPS_SCRIPT_URL_HERE":
+        # Bỏ qua kiểm tra nếu admin chưa setup
+        return {"success": True, "expiryDate": None, "message": "Development mode"}
+        
+    try:
+        payload = {
+            "action": "check",
+            "key": key,
+            "machineId": machine_id
+        }
+        resp = requests.post(LICENSE_API_URL, json=payload, timeout=5)
+        return resp.json()
+    except Exception as e:
+        return {"success": False, "error": f"Lỗi kết nối server: {str(e)}", "network_error": True}
+
+def activate_license_online(key, machine_id):
+    if not LICENSE_API_URL or LICENSE_API_URL == "YOUR_GOOGLE_APPS_SCRIPT_URL_HERE":
+        return {"success": True, "expiryDate": None, "message": "Development mode"}
+        
+    try:
+        payload = {
+            "action": "activate",
+            "key": key,
+            "machineId": machine_id
+        }
+        resp = requests.post(LICENSE_API_URL, json=payload, timeout=8)
+        return resp.json()
+    except Exception as e:
+        return {"success": False, "error": f"Lỗi kết nối server: {str(e)}"}
+
 
 # ─── Constants ─────────────────────────────────────────────────────────────────
 SOURCES = ('vinaphone', 'mobifone', 'simthanglong', 'check')
@@ -1385,6 +1438,10 @@ def index():
 
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
+    lic = get_saved_license()
+    if not lic and LICENSE_API_URL != "YOUR_GOOGLE_APPS_SCRIPT_URL_HERE":
+        return jsonify({'error': 'Bạn cần kích hoạt bản quyền để sử dụng.'}), 403
+
     source = request.args.get('source', 'vinaphone')
     if not _valid_source(source):
         return jsonify({'error': f'Nguồn không hợp lệ: {source}'}), 400
@@ -1552,6 +1609,86 @@ def clear_results():
     with crawl_locks[source]:
         crawl_states[source] = _make_state(source)
     return jsonify({'success': True})
+
+
+@app.route('/api/license/status')
+def license_status():
+    machine_id = get_machine_id()
+    saved = get_saved_license()
+    
+    if not saved:
+        return jsonify({"valid": False, "machineId": machine_id, "error": "Chưa kích hoạt bản quyền."})
+        
+    key = saved.get("key")
+    last_checked = saved.get("lastChecked", 0)
+    now = time.time()
+    
+    # Cache 3 days = 3 * 24 * 3600 = 259200 seconds
+    if now - last_checked < 259200:
+        # Check expiry from cached data
+        expiry = saved.get("expiryDate")
+        if expiry:
+            try:
+                # ISO format parse
+                exp_date = datetime.fromisoformat(expiry.replace('Z', '+00:00')).replace(tzinfo=None)
+                if datetime.utcnow() > exp_date:
+                    return jsonify({"valid": False, "machineId": machine_id, "error": "Bản quyền đã hết hạn."})
+            except Exception:
+                pass
+        return jsonify({"valid": True, "machineId": machine_id, "expiryDate": expiry, "cached": True})
+        
+    # Online Verification
+    res = verify_license_online(key, machine_id)
+    if res.get("network_error"):
+        # Cho phép dùng tiếp trong 3 ngày tính từ lần check online cuối cùng thành công (vẫn là cache)
+        if now - last_checked < 259200:
+             return jsonify({"valid": True, "machineId": machine_id, "expiryDate": saved.get("expiryDate"), "cached": True, "warning": "Không có mạng, dùng tạm."})
+        return jsonify({"valid": False, "machineId": machine_id, "error": "Quá thời hạn kiểm tra offline. Vui lòng kết nối mạng."})
+        
+    if res.get("success"):
+        # Update cache
+        saved["lastChecked"] = now
+        saved["expiryDate"] = res.get("expiryDate")
+        try:
+            with open(LICENSE_FILE, 'w') as f:
+                json.dump(saved, f)
+        except Exception:
+            pass
+        return jsonify({"valid": True, "machineId": machine_id, "expiryDate": saved.get("expiryDate")})
+    else:
+        # Invalid / Revoked
+        try:
+            os.remove(LICENSE_FILE)
+        except OSError:
+            pass
+        return jsonify({"valid": False, "machineId": machine_id, "error": res.get("error", "Key không hợp lệ.")})
+
+
+@app.route('/api/license/activate', methods=['POST'])
+def license_activate():
+    data = request.json or {}
+    key = data.get('key', '').strip()
+    machine_id = get_machine_id()
+    
+    if not key:
+        return jsonify({"success": False, "error": "Vui lòng nhập License Key."})
+        
+    res = activate_license_online(key, machine_id)
+    if res.get("success"):
+        saved = {
+            "key": key,
+            "machineId": machine_id,
+            "lastChecked": time.time(),
+            "expiryDate": res.get("expiryDate")
+        }
+        try:
+            with open(LICENSE_FILE, 'w') as f:
+                json.dump(saved, f)
+        except Exception as e:
+            return jsonify({"success": False, "error": f"Không thể lưu file license: {e}"})
+        return jsonify({"success": True})
+    else:
+        return jsonify({"success": False, "error": res.get("error", "Key không hợp lệ hoặc lỗi mạng.")})
 
 
 def find_free_port():

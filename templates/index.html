@@ -852,6 +852,68 @@
             outline: 2px solid var(--primary);
             outline-offset: 2px;
         }
+
+        /* License Overlay */
+        #license-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(15, 23, 42, 0.95);
+            z-index: 10000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(8px);
+        }
+        .license-card {
+            background: #fff;
+            padding: 32px;
+            border-radius: 20px;
+            width: 100%;
+            max-width: 480px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+            text-align: center;
+        }
+        .license-title {
+            font-size: 1.5rem; font-weight: 700; color: #1e1b4b; margin-bottom: 8px;
+        }
+        .license-desc {
+            color: #64748b; font-size: 0.95rem; margin-bottom: 24px;
+        }
+        .license-input-group {
+            margin-bottom: 16px; text-align: left;
+        }
+        .license-label {
+            display: block; font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 6px;
+        }
+        .license-input {
+            width: 100%; padding: 12px 16px; border: 2px solid #e2e8f0; border-radius: 10px;
+            font-size: 1rem; font-family: 'SF Mono', monospace; text-align: center; letter-spacing: 2px;
+            transition: all 0.2s;
+        }
+        .license-input:focus {
+            border-color: #6366f1; outline: none; box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+        }
+        .license-machine-id {
+            font-family: 'SF Mono', monospace; background: #f1f5f9; padding: 10px; border-radius: 8px;
+            font-size: 0.85rem; color: #334155; margin-bottom: 20px; word-break: break-all;
+            user-select: all; text-align: center; cursor: pointer;
+        }
+        .license-error {
+            color: #ef4444; font-size: 0.85rem; margin-top: 8px; min-height: 20px; font-weight: 500;
+        }
+        .btn-license {
+            background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; border: none;
+            padding: 14px 24px; border-radius: 10px; font-weight: 600; font-size: 1rem; width: 100%;
+            cursor: pointer; transition: all 0.2s;
+        }
+        .btn-license:hover { box-shadow: 0 8px 20px rgba(99, 102, 241, 0.3); transform: translateY(-1px); }
+        .btn-license:disabled { opacity: 0.7; cursor: not-allowed; }
+        .license-badge {
+            position: absolute; top: 16px; right: 16px; padding: 6px 12px; border-radius: 20px;
+            font-size: 0.8rem; font-weight: 600; display: none; align-items: center; gap: 6px;
+            cursor: pointer; background: rgba(16, 185, 129, 0.1); color: #059669; border: 1px solid rgba(16, 185, 129, 0.2);
+        }
+        .license-badge:hover { background: rgba(16, 185, 129, 0.2); }
     </style>
 </head>
 
@@ -1138,12 +1200,142 @@
                 </div>
             </div>
         </div>
+        
+        <!-- Footer -->
+        <footer style="text-align: center; margin-top: 32px; padding-bottom: 16px; color: var(--text-dim); font-size: 0.85rem;">
+            Tìm Số Điện Thoại &copy;<span id="current-year"></span> - Phát triển bởi <a href="https://www.facebook.com/lethebinh13" target="_blank" style="color: var(--primary); text-decoration: none; font-weight: 600; transition: opacity 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1">Lê Thế Bình</a>
+        </footer>
+    </div>
+
+    <!-- License Overlay -->
+    <div id="license-badge" class="license-badge" onclick="showLicenseInfo()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>
+        <span id="license-badge-text">Bản quyền hợp lệ</span>
+    </div>
+
+    <div id="license-overlay" style="display: none;">
+        <div class="license-card">
+            <h2 class="license-title">Kích Hoạt Bản Quyền</h2>
+            <p class="license-desc">Vui lòng nhập License Key để sử dụng phần mềm.</p>
+            
+            <div class="license-input-group">
+                <label class="license-label">Mã Máy Tính (Machine ID):</label>
+                <div id="license-machine-id" class="license-machine-id" onclick="copyMachineId(this)" title="Nhấn để copy">Đang tải...</div>
+                <div style="font-size: 0.75rem; color: #64748b; margin-top: -12px; margin-bottom: 16px; text-align: center;">Hãy copy mã này gửi cho Admin để nhận Key kích hoạt.</div>
+            </div>
+
+            <div class="license-input-group">
+                <label class="license-label">License Key:</label>
+                <input type="text" id="license-input" class="license-input" placeholder="VD: TS-ABCD-1234-EFGH-5678" autocomplete="off">
+                <div id="license-error" class="license-error"></div>
+            </div>
+
+            <button id="btn-activate-license" class="btn-license" onclick="activateLicense()">
+                <span>Kích Hoạt Ngay</span>
+            </button>
+        </div>
     </div>
 
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
     <script>
+        // Set current year for footer
+        document.getElementById('current-year').textContent = new Date().getFullYear();
+
+        // Lắng nghe sự kiện click pattern-remove delegated
+        document.addEventListener('click', function(e) {
+            if (e.target.closest('.pattern-remove')) {
+                const index = parseInt(e.target.closest('.pattern-remove').dataset.index);
+                removePattern(index);
+            }
+        });
+
+        // ===== License Validation =====
+        let currentMachineId = '';
+        let currentExpiry = null;
+
+        async function checkLicense() {
+            try {
+                // Hiển thị loading overlay
+                document.getElementById('license-overlay').style.display = 'flex';
+                
+                const res = await fetch('/api/license/status');
+                const data = await res.json();
+                currentMachineId = data.machineId;
+                document.getElementById('license-machine-id').textContent = currentMachineId;
+
+                if (data.valid) {
+                    document.getElementById('license-overlay').style.display = 'none';
+                    document.getElementById('license-badge').style.display = 'flex';
+                    currentExpiry = data.expiryDate;
+                    if (data.warning) {
+                        showToast(data.warning, 'warning');
+                    }
+                } else {
+                    document.getElementById('license-overlay').style.display = 'flex';
+                    if (data.error && data.error !== 'Chưa kích hoạt bản quyền.') {
+                        document.getElementById('license-error').textContent = data.error;
+                    }
+                }
+            } catch (err) {
+                console.error("Lỗi kiểm tra license:", err);
+                document.getElementById('license-error').textContent = "Không thể kết nối đến máy chủ nội bộ.";
+            }
+        }
+
+        async function activateLicense() {
+            const key = document.getElementById('license-input').value.trim();
+            if (!key) {
+                document.getElementById('license-error').textContent = "Vui lòng nhập License Key.";
+                return;
+            }
+            const btn = document.getElementById('btn-activate-license');
+            btn.disabled = true;
+            btn.innerHTML = '<span>Đang xác thực...</span>';
+            document.getElementById('license-error').textContent = '';
+
+            try {
+                const res = await fetch('/api/license/activate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: key })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    showToast("Kích hoạt thành công!", 'success');
+                    setTimeout(() => window.location.reload(), 1000);
+                } else {
+                    document.getElementById('license-error').textContent = data.error || "Key không hợp lệ.";
+                }
+            } catch (err) {
+                document.getElementById('license-error').textContent = "Lỗi kết nối. Vui lòng thử lại.";
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>Kích Hoạt Ngay</span>';
+            }
+        }
+
+        function showLicenseInfo() {
+            if (currentExpiry) {
+                const d = new Date(currentExpiry);
+                alert(`Bản quyền hợp lệ.\nNgày hết hạn: ${d.toLocaleDateString('vi-VN')}\nMã máy: ${currentMachineId}`);
+            } else {
+                alert(`Bản quyền hợp lệ.\nMã máy: ${currentMachineId}`);
+            }
+        }
+
+        function copyMachineId(el) {
+            navigator.clipboard.writeText(el.innerText).then(() => {
+                showToast("Đã copy Mã máy!", "info");
+            });
+        }
+
+        // Add checkLicense to onload
+        document.addEventListener("DOMContentLoaded", () => {
+            checkLicense();
+        });
+
         // ============== UTILITY FUNCTIONS ==============
 
         // Toast notification system (replaces alert())
