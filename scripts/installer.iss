@@ -66,10 +66,7 @@ Source: "..\dist\{#MyAppNameEn}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignor
 ; All bundled files (PyInstaller output)
 Source: "..\dist\{#MyAppNameEn}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-[Dirs]
-; Create working directories with user write permissions
-Name: "{app}\uploads"; Permissions: users-modify
-Name: "{app}\results"; Permissions: users-modify
+
 
 [Icons]
 ; Start Menu shortcut
@@ -84,8 +81,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "Chạy {#MyAppName} ngay bây giờ"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Clean up generated files on uninstall
-Type: filesandordirs; Name: "{app}\uploads"
-Type: filesandordirs; Name: "{app}\results"
-Type: filesandordirs; Name: "{app}\phonecrawl.log"
+; Clean up generated app data files on uninstall
+Type: filesandordirs; Name: "{userappdata}\TimSoDienThoai"
 Type: filesandordirs; Name: "{app}\__pycache__"

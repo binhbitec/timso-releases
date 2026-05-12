@@ -25,6 +25,7 @@ from selenium.common.exceptions import (
 )
 from webdriver_manager.chrome import ChromeDriverManager
 import os
+import sys
 import threading
 import random
 import re
@@ -39,8 +40,21 @@ app = Flask(__name__)
 CORS(app)
 
 # ─── Directories ───────────────────────────────────────────────────────────────
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), 'uploads')
-RESULTS_DIR = os.path.join(os.path.dirname(__file__), 'results')
+def get_app_data_dir():
+    if sys.platform == 'win32':
+        base_dir = os.environ.get('APPDATA', os.path.expanduser('~'))
+        app_dir = os.path.join(base_dir, 'TimSoDienThoai')
+    elif sys.platform == 'darwin':
+        base_dir = os.path.expanduser('~/Library/Application Support')
+        app_dir = os.path.join(base_dir, 'TimSoDienThoai')
+    else:
+        app_dir = os.path.join(os.path.expanduser('~'), '.timsodienthoai')
+    os.makedirs(app_dir, exist_ok=True)
+    return app_dir
+
+APP_DATA_DIR = get_app_data_dir()
+UPLOAD_DIR = os.path.join(APP_DATA_DIR, 'uploads')
+RESULTS_DIR = os.path.join(APP_DATA_DIR, 'results')
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
 
