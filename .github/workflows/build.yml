@@ -156,5 +156,6 @@ jobs:
             - Chrome/Chromium browser (cho chức năng crawl)
           files: |
             artifacts/TimSoDienThoai-Windows-Setup/Setup_TimSoDienThoai_Windows.exe
+            artifacts/TimSoDienThoai-macOS/TimSoDienThoai-macOS.dmg
           draft: false
           prerelease: false
