@@ -57,7 +57,11 @@ def build():
     
     # 3. Create DMG (nếu có create-dmg)
     dist_app = f"dist/{APP_NAME}.app"
-    dmg_name = f"dist/{APP_NAME}-macOS.dmg"
+    version = os.environ.get("APP_VERSION", "")
+    if version:
+        dmg_name = f"dist/Setup_TimSoDienThoai_macOS_{version}.dmg"
+    else:
+        dmg_name = f"dist/{APP_NAME}-macOS.dmg"
     
     if shutil.which("create-dmg"):
         run_command(f"create-dmg --volname '{APP_NAME}' --window-pos 200 120 --window-size 800 400 --icon-size 100 --icon '{APP_NAME}.app' 200 190 --hide-extension '{APP_NAME}.app' --app-drop-link 600 185 {dmg_name} {dist_app}", "Đóng gói file .dmg")

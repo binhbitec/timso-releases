@@ -28,7 +28,11 @@ DisableProgramGroupPage=yes
 
 ; Output
 OutputDir=..\dist
+#ifdef APP_VERSION
+OutputBaseFilename=Setup_TimSoDienThoai_Windows_{#APP_VERSION}
+#else
 OutputBaseFilename=Setup_TimSoDienThoai_Windows
+#endif
 SetupIconFile=..\assets\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 

@@ -28,6 +28,18 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
 
+      - name: 🏷️ Extract version from tag
+        id: version
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION=""
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "📌 Version: $VERSION"
+
       - name: 🐍 Set up Python 3.10
         uses: actions/setup-python@v5
         with:
@@ -57,13 +69,13 @@ jobs:
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.4
         with:
           path: scripts/installer.iss
-          options: /O+
+          options: /O+ /DAPP_VERSION=${{ steps.version.outputs.version }}
 
       - name: 📤 Upload Windows Setup.exe
         uses: actions/upload-artifact@v4
         with:
           name: TimSoDienThoai-Windows-Setup
-          path: dist/Setup_TimSoDienThoai_Windows.exe
+          path: dist/Setup_TimSoDienThoai_Windows*.exe
           retention-days: 30
 
       - name: 📤 Upload Windows Portable (thư mục)
@@ -84,6 +96,17 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
 
+      - name: 🏷️ Extract version from tag
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION=""
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "📌 Version: $VERSION"
+
       - name: 🐍 Set up Python 3.10
         uses: actions/setup-python@v5
         with:
@@ -101,6 +124,8 @@ jobs:
           brew install create-dmg || true
 
       - name: 🔨 Build with PyInstaller and create DMG
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           python scripts/build_macos.py
 
@@ -108,7 +133,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: TimSoDienThoai-macOS
-          path: dist/TimSoDienThoai-macOS.dmg
+          path: dist/Setup_TimSoDienThoai_macOS*.dmg
           retention-days: 30
           if-no-files-found: warn
 
@@ -137,7 +162,7 @@ jobs:
           path: artifacts
 
       - name: 📋 List downloaded artifacts
-        run: ls -la artifacts/
+        run: ls -laR artifacts/
 
       - name: 🚀 Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -147,15 +172,15 @@ jobs:
             ## 📱 Tìm Số Điện Thoại - ${{ github.ref_name }}
             
             ### 📥 Tải về:
-            - **Windows**: `Setup_TimSoDienThoai_Windows.exe` – File cài đặt 1 click
-            - **macOS**: `TimSoDienThoai-macOS.dmg` – Kéo vào Applications
+            - **Windows**: `Setup_TimSoDienThoai_Windows_${{ github.ref_name }}.exe` – File cài đặt 1 click
+            - **macOS**: `Setup_TimSoDienThoai_macOS_${{ github.ref_name }}.dmg` – Kéo vào Applications
             
             ### 📋 Yêu cầu hệ thống:
             - **Windows**: Windows 10/11 (64-bit), Microsoft Edge WebView2
             - **macOS**: macOS 12+ (Monterey trở lên)
             - Chrome/Chromium browser (cho chức năng crawl)
           files: |
-            artifacts/TimSoDienThoai-Windows-Setup/Setup_TimSoDienThoai_Windows.exe
-            artifacts/TimSoDienThoai-macOS/TimSoDienThoai-macOS.dmg
+            artifacts/TimSoDienThoai-Windows-Setup/Setup_TimSoDienThoai_Windows_${{ github.ref_name }}.exe
+            artifacts/TimSoDienThoai-macOS/Setup_TimSoDienThoai_macOS_${{ github.ref_name }}.dmg
           draft: false
           prerelease: false
