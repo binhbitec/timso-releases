@@ -36,6 +36,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures
 import webview
 import socket
 
+# Fix encoding issues on Windows when printing emojis to hidden console
+if sys.platform == 'win32':
+    try:
+        if sys.stdout is not None:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        if sys.stderr is not None:
+            sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 app = Flask(__name__)
 CORS(app)
 
