@@ -21,7 +21,8 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import (
     NoSuchElementException, TimeoutException,
     ElementNotInteractableException, StaleElementReferenceException,
-    WebDriverException, ElementClickInterceptedException
+    WebDriverException, ElementClickInterceptedException,
+    InvalidSessionIdException
 )
 from webdriver_manager.chrome import ChromeDriverManager
 import os
@@ -35,9 +36,23 @@ import requests
 import uuid
 import json
 from bs4 import BeautifulSoup
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait, ALL_COMPLETED
 import webview
 import socket
+
+# Pick fastest available BeautifulSoup parser
+try:
+    import lxml  # noqa: F401
+    _BS_PARSER = 'lxml'
+except ImportError:
+    _BS_PARSER = 'html.parser'
+
+# Pre-compiled hot-path regex
+_RE_PHONE_CLEAN  = re.compile(r'[\s.\-]')
+_RE_PHONE_VALID  = re.compile(r'^0\d{9}$')
+_RE_DIGITS       = re.compile(r'\d+')
+_RE_PRICE_VND    = re.compile(r'[\d,.]+\s*₫')
 
 # Fix encoding issues on Windows when printing emojis to hidden console
 if sys.platform == 'win32':
@@ -178,7 +193,7 @@ def _make_state(source=None):
         'stop_requested': False,
         'progress': 0,
         'total': 0,
-        'logs': [],
+        'logs': deque(maxlen=LOG_BUFFER_SIZE),
         'log_sequence': 0,
         'error': None,
     }
@@ -279,8 +294,6 @@ def add_log(source, message):
     with lock:
         state['logs'].append(f"[{timestamp}] {message}")
         state['log_sequence'] += 1
-        if len(state['logs']) > LOG_BUFFER_SIZE:
-            state['logs'] = state['logs'][-LOG_BUFFER_SIZE:]
 
 
 def _valid_source(source):
@@ -394,6 +407,12 @@ SEL_NEXT_PAGE      = (
 PREFIX_TRA_SAU_ONLY   = {"091"}
 VINAPHONE_PREFIX_ORDER = ["091", "094", "088", "081", "082", "083", "084", "085"]
 
+# Parallel crawling for Vinaphone — conservative to avoid rate-limit
+VINA_POOL_SIZE   = 2
+VINA_MAX_WORKERS = 2
+
+vina_driver_pool = None  # DriverPool instance (reset per run)
+
 
 def _vina_create_driver():
     return _create_chrome_driver()
@@ -405,8 +424,8 @@ def _vina_extract_phones(driver):
         btns = driver.find_elements(By.CSS_SELECTOR, SEL_PHONE_GRID)
         for btn in btns:
             raw = btn.text.strip().split('\n')[0]
-            cleaned = re.sub(r'[\s.\-]', '', raw)
-            if re.match(r'^0\d{9}$', cleaned):
+            cleaned = _RE_PHONE_CLEAN.sub('', raw)
+            if _RE_PHONE_VALID.match(cleaned):
                 phones.append(cleaned)
     except Exception as e:
         add_log('vinaphone', f"  [extract] {str(e)[:80]}")
@@ -550,10 +569,8 @@ def _vina_input_and_search(driver, wait, pattern):
         inp = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, SEL_INPUT)))
         driver.execute_script("arguments[0].scrollIntoView({block:'center'});", inp)
         time.sleep(0.3)
-        driver.execute_script("arguments[0].click();", inp)
-        time.sleep(0.2)
-        inp.clear()
-        driver.execute_script("arguments[0].value = '';", inp)
+        driver.execute_script("arguments[0].click(); arguments[0].value = '';", inp)
+        time.sleep(0.15)
         inp.send_keys(str(pattern))
         time.sleep(0.4 + random.uniform(0, 0.2))
         inp.send_keys(Keys.RETURN)
@@ -697,7 +714,33 @@ def _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans):
     return found_numbers
 
 
+def _vina_pattern_worker(pattern, prefixes, allowed_plans):
+    """Process one pattern using a driver from the shared Vinaphone pool."""
+    global vina_driver_pool
+    if _stop_requested('vinaphone'):
+        return []
+    driver = None
+    try:
+        driver = vina_driver_pool.get_driver() if vina_driver_pool else _vina_create_driver()
+        wait = WebDriverWait(driver, 10)
+        return _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans)
+    except InvalidSessionIdException:
+        add_log('vinaphone', f"⚠️ Session hết hạn ở pattern {pattern} – driver sẽ được pool thay thế")
+        _safe_quit(driver)
+        driver = None
+        return []
+    except Exception as e:
+        add_log('vinaphone', f"Lỗi pattern {pattern}: {str(e)[:120]}")
+        return []
+    finally:
+        if driver and vina_driver_pool:
+            vina_driver_pool.release_driver(driver)
+        else:
+            _safe_quit(driver)
+
+
 def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
+    global vina_driver_pool
     source = 'vinaphone'
     allowed_plans = plan_types if plan_types else ["Trả trước", "Trả sau"]
     prefixes_sorted = [p for p in VINAPHONE_PREFIX_ORDER if p in prefixes]
@@ -710,54 +753,65 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
         state['is_running'] = True
         state['total'] = len(patterns)
 
-    add_log(source, f"Bắt đầu crawl {len(patterns)} patterns")
+    add_log(source, f"🚀 Bắt đầu crawl {len(patterns)} patterns ({VINA_MAX_WORKERS} worker song song)")
     add_log(source, f"📶 Đầu số: {' → '.join(prefixes)}")
     add_log(source, f"🎯 Loại hình: {', '.join(allowed_plans)}")
 
-    driver = None
-    wait = None
     try:
         get_driver_path()
         add_log(source, "ChromeDriver sẵn sàng!")
-        all_results = []; seen_global = set(); restart_counter = 0
-        for i, pattern in enumerate(patterns):
-            with lock:
-                if state['stop_requested']:
-                    add_log(source, "🛑 Đã dừng theo yêu cầu")
+        vina_driver_pool = DriverPool(VINA_POOL_SIZE, _vina_create_driver, 'vinaphone')
+        vina_driver_pool.initialize()
+
+        all_results = []
+        seen_global = set()
+        completed = 0
+
+        with ThreadPoolExecutor(max_workers=VINA_MAX_WORKERS) as executor:
+            future_map = {
+                executor.submit(_vina_pattern_worker, p, prefixes, allowed_plans): p
+                for p in patterns
+            }
+            for future in as_completed(future_map):
+                if _stop_requested(source):
                     break
                 if not is_trial_valid():
-                    state['stop_requested'] = True
-                    add_log(source, "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
+                    with lock:
+                        state['stop_requested'] = True
+                    add_log(source, "🛑 Hết thời gian dùng thử. Đã ép dừng.")
                     break
-                state['progress'] = i + 1
-                state['current_pattern'] = pattern
-            add_log(source, f"[{i+1}/{len(patterns)}] Xử lý: {pattern}")
-            if restart_counter % 50 == 0 or driver is None:
-                _safe_quit(driver)
-                driver = _vina_create_driver()
-                wait = WebDriverWait(driver, 10)
-                add_log(source, "🌐 Trình duyệt sẵn sàng")
-            restart_counter += 1
-            try:
-                found = _vina_crawl_pattern(driver, wait, pattern, prefixes, allowed_plans)
-                for ph in found:
-                    if ph not in seen_global:
-                        seen_global.add(ph)
-                        all_results.append(ph)
-                with lock:
-                    state['found_count'] = len(all_results)
-            except Exception as e:
-                add_log(source, f"Lỗi pattern {pattern}: {str(e)}")
+
+                pat = future_map[future]
+                completed += 1
+                try:
+                    found = future.result()
+                    new_count = 0
+                    for ph in found:
+                        if ph not in seen_global:
+                            seen_global.add(ph)
+                            all_results.append(ph)
+                            new_count += 1
+                    with lock:
+                        state['progress'] = completed
+                        state['found_count'] = len(all_results)
+                        state['current_pattern'] = pat
+                    add_log(source, f"[{completed}/{len(patterns)}] ✓ {pat}: +{new_count} số")
+                except Exception as e:
+                    add_log(source, f"✗ Lỗi pattern {pat}: {str(e)[:120]}")
+
         if all_results:
             out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
             pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
-            add_log(source, f"Đã lưu {len(all_results)} số!")
-        add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
+            add_log(source, f"💾 Đã lưu {len(all_results)} số!")
+        add_log(source, f"🎉 HOÀN THÀNH! Tổng: {len(all_results)}")
     except Exception as e:
         with lock: state['error'] = str(e)
-        add_log(source, f"LỖI: {str(e)}")
+        add_log(source, f"❌ LỖI: {str(e)}")
     finally:
-        _safe_quit(driver)
+        if vina_driver_pool:
+            add_log(source, "🔧 Đang đóng Driver Pool...")
+            vina_driver_pool.shutdown()
+            vina_driver_pool = None
         with lock: state['is_running'] = False
 
 
@@ -854,7 +908,7 @@ def run_crawl_mobifone(patterns):
                 state['current_pattern'] = pattern
             add_log(source, f"[{i+1}/{len(patterns)}] Xử lý pattern: {pattern}")
 
-            if restart_counter % 50 == 0 or driver is None:
+            if driver is None or restart_counter % 50 == 0:
                 _safe_quit(driver)
                 driver = _mobi_create_driver()
                 wait = WebDriverWait(driver, 15)
@@ -884,11 +938,30 @@ def run_crawl_mobifone(patterns):
                     search_box.clear()
                     driver.execute_script("arguments[0].value = '';", search_box)
                     search_box.send_keys(str(pattern))
-                    time.sleep(0.5)
+                    time.sleep(0.3)
                     search_box.send_keys(Keys.RETURN)
-                    time.sleep(3)
+                    # Poll for first result row instead of fixed sleep(3)
+                    try:
+                        WebDriverWait(driver, 6).until(lambda d: (
+                            len(d.find_elements(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span")) > 0
+                            or len(d.find_elements(By.CSS_SELECTOR, ".ant-empty, .no-data")) > 0
+                        ))
+                    except TimeoutException:
+                        pass
                     add_log(source, f"Đã nhập pattern: {pattern} (selector: {sel_used})")
                     search_ok = True
+                    break
+                except InvalidSessionIdException:
+                    add_log(source, f"⚠️ Session hết hạn (lần {attempt}) – đang khởi động lại driver")
+                    _safe_quit(driver)
+                    driver = _mobi_create_driver()
+                    wait = WebDriverWait(driver, 15)
+                    restart_counter = 0
+                    try:
+                        driver.get("https://chonso.mobifone.vn/so-dep")
+                        time.sleep(2)
+                    except Exception:
+                        pass
                     break
                 except (TimeoutException, NoSuchElementException,
                         StaleElementReferenceException, ElementNotInteractableException,
@@ -957,9 +1030,25 @@ def run_crawl_mobifone(patterns):
                             break
                         try:
                             driver.execute_script("arguments[0].scrollIntoView(true);", next_btn)
-                            time.sleep(0.5)
+                            # Capture current first row to detect page change
+                            try:
+                                prev_first_el = driver.find_element(
+                                    By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span"
+                                )
+                                prev_text = prev_first_el.text.strip()
+                            except Exception:
+                                prev_text = None
                             driver.execute_script("arguments[0].click();", next_btn)
-                            time.sleep(3)
+                            if prev_text:
+                                try:
+                                    WebDriverWait(driver, 6).until(lambda d: (
+                                        (els := d.find_elements(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span"))
+                                        and els[0].text.strip() != prev_text
+                                    ))
+                                except TimeoutException:
+                                    time.sleep(1)
+                            else:
+                                time.sleep(1.5)
                             page_number += 1
                         except StaleElementReferenceException:
                             time.sleep(2)
@@ -1002,8 +1091,10 @@ stl_driver_pool = None  # DriverPool instance (reset per run)
 
 
 class DriverPool:
-    def __init__(self, pool_size=STL_POOL_SIZE):
+    def __init__(self, pool_size, factory, source):
         self.pool_size = pool_size
+        self.factory = factory
+        self.source = source
         self.available = queue.Queue()
         self.all_drivers = []
         self.lock = threading.Lock()
@@ -1011,32 +1102,32 @@ class DriverPool:
 
     def initialize(self):
         if self._initialized: return
-        add_log('simthanglong', f"🔧 Đang khởi tạo {self.pool_size} browser instances...")
+        add_log(self.source, f"🔧 Đang khởi tạo {self.pool_size} browser instances...")
         for i in range(self.pool_size):
             try:
-                d = _stl_create_driver()
+                d = self.factory()
                 self.available.put(d)
                 self.all_drivers.append(d)
-                add_log('simthanglong', f"  ✓ Browser {i+1}/{self.pool_size} sẵn sàng")
+                add_log(self.source, f"  ✓ Browser {i+1}/{self.pool_size} sẵn sàng")
             except Exception as e:
-                add_log('simthanglong', f"  ✗ Lỗi tạo browser {i+1}: {str(e)}")
+                add_log(self.source, f"  ✗ Lỗi tạo browser {i+1}: {str(e)}")
         self._initialized = True
 
     def get_driver(self, timeout=30):
         try:
             d = self.available.get(timeout=timeout)
             try:
-                d.current_url
+                d.current_url  # raise nếu session đã chết
                 return d
-            except Exception:
+            except (InvalidSessionIdException, WebDriverException):
                 _safe_quit(d)
-                new_d = _stl_create_driver()
+                new_d = self.factory()
                 with self.lock:
                     if d in self.all_drivers: self.all_drivers.remove(d)
                     self.all_drivers.append(new_d)
                 return new_d
         except queue.Empty:
-            return _stl_create_driver()
+            return self.factory()
 
     def release_driver(self, driver):
         if driver:
@@ -1046,7 +1137,7 @@ class DriverPool:
             except Exception:
                 _safe_quit(driver)
                 try:
-                    new_d = _stl_create_driver()
+                    new_d = self.factory()
                     self.available.put(new_d)
                     with self.lock:
                         if driver in self.all_drivers: self.all_drivers.remove(driver)
@@ -1248,7 +1339,7 @@ def run_crawl_simthanglong(patterns, prefixes=None):
     try:
         get_driver_path()
         add_log(source, "✅ ChromeDriver sẵn sàng!")
-        stl_driver_pool = DriverPool(pool_size=STL_POOL_SIZE)
+        stl_driver_pool = DriverPool(STL_POOL_SIZE, _stl_create_driver, 'simthanglong')
         stl_driver_pool.initialize()
 
         all_results = set(); completed = 0
@@ -1319,10 +1410,10 @@ _CHECK_USER_AGENTS = (
 
 _check_session = requests.Session()
 _check_session.mount('https://', requests.adapters.HTTPAdapter(
-    pool_connections=30, pool_maxsize=30, max_retries=0
+    pool_connections=50, pool_maxsize=50, max_retries=0
 ))
 _check_session.mount('http://', requests.adapters.HTTPAdapter(
-    pool_connections=30, pool_maxsize=30, max_retries=0
+    pool_connections=50, pool_maxsize=50, max_retries=0
 ))
 
 
@@ -1346,12 +1437,14 @@ def _check_one_phone(phone_number):
                 continue
 
             html = resp.text
-            soup = BeautifulSoup(html, 'html.parser')
-            title = soup.find('title')
-            title_text = title.text if title else ""
 
+            # Fast pre-check on raw HTML title before paying for full DOM parse
+            tm = re.search(r'<title[^>]*>([^<]*)</title>', html, re.IGNORECASE)
+            title_text = tm.group(1) if tm else ""
             if phone_number not in title_text and phone_number.lstrip('0') not in title_text:
                 return {"phone": phone_number, "price": "Không có", "status": "Không tồn tại", "success": True}
+
+            soup = BeautifulSoup(html, _BS_PARSER)
 
             if soup.select_one("form#formOrder"):
                 price = "N/A"
@@ -1359,7 +1452,7 @@ def _check_one_phone(phone_number):
                 if pe:
                     price = pe.text.strip()
                 else:
-                    m = re.search(r'[\d,.]+\s*₫', html)
+                    m = _RE_PRICE_VND.search(html)
                     if m: price = m.group(0)
                 return {"phone": phone_number, "price": price, "status": "Tồn tại", "success": True}
 
@@ -1630,7 +1723,9 @@ def get_status():
     if not _valid_source(source):
         return jsonify({'error': 'Nguồn không hợp lệ'}), 400
     with crawl_locks[source]:
-        return jsonify(crawl_states[source].copy())
+        snap = crawl_states[source].copy()
+        snap['logs'] = list(snap['logs'])
+        return jsonify(snap)
 
 
 @app.route('/api/download')
