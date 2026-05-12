@@ -32,6 +32,8 @@ import queue
 import requests
 from bs4 import BeautifulSoup
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait, ALL_COMPLETED
+import webview
+import socket
 
 app = Flask(__name__)
 CORS(app)
@@ -45,7 +47,7 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 # ─── Constants ─────────────────────────────────────────────────────────────────
 SOURCES = ('vinaphone', 'mobifone', 'simthanglong', 'check')
 CRAWL_SOURCES = ('vinaphone', 'mobifone', 'simthanglong')
-MAX_PAGES = 100
+MAX_PAGES = None  # Không giới hạn số trang
 LOG_BUFFER_SIZE = 200
 
 RESULT_FILES = {
@@ -404,7 +406,7 @@ def _vina_find_next_page(driver):
 def _vina_collect_all_pages(driver):
     page_num = 0; all_phones = []; seen = set()
     prev_set = None; stuck = 0; MAX_STUCK = 3; PAGE_WAIT = 6
-    while page_num < MAX_PAGES:
+    while True:
         page_num += 1
         try:
             WebDriverWait(driver, PAGE_WAIT).until(
@@ -702,7 +704,7 @@ def run_crawl_mobifone(patterns):
 
                 if has_results:
                     page_number = 1; previous_first = None; consecutive_same = 0
-                    while page_number <= MAX_PAGES:
+                    while True:
                         if _stop_requested(source):
                             add_log(source, "🛑 Đã dừng giữa pattern")
                             break
@@ -929,7 +931,7 @@ def _stl_search_url(driver, search_url):
         add_log('simthanglong', f"  Trang 1: {len(page_phones)} số")
 
         consecutive_empty = 0
-        while current_page < MAX_PAGES:
+        while True:
             if _stop_requested('simthanglong'):
                 break
             current_page += 1
@@ -1436,12 +1438,95 @@ def clear_results():
     return jsonify({'success': True})
 
 
+def find_free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(('', 0))
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        return s.getsockname()[1]
+
+def start_flask(port):
+    app.run(debug=False, port=port, threaded=True)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Pywebview JS API – cho phép JavaScript gọi hàm Python (native file dialog)
+# ══════════════════════════════════════════════════════════════════════════════
+import shutil
+
+class Api:
+    """API class exposed to pywebview JavaScript via window.pywebview.api"""
+
+    def save_csv(self, source):
+        """Mở hộp thoại lưu file và ghi CSV kết quả ra đường dẫn người dùng chọn."""
+        try:
+            if source not in RESULT_FILES:
+                return {'success': False, 'error': f'Nguồn không hợp lệ: {source}'}
+
+            result_filename = RESULT_FILES[source]
+            result_path = os.path.join(RESULTS_DIR, result_filename)
+
+            if not os.path.exists(result_path):
+                return {'success': False, 'error': 'Không có file kết quả'}
+
+            # Tạo tên file gợi ý cho hộp thoại Save
+            count = _count_csv_rows(result_path)
+            if source == 'check':
+                timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+                suggested_name = f'{source}_{count}_{timestamp}.csv'
+            else:
+                suggested_name = f'{source}_{count}.csv'
+
+            # Mở hộp thoại lưu file hệ thống
+            window = webview.windows[0] if webview.windows else None
+            if window is None:
+                return {'success': False, 'error': 'Không tìm thấy cửa sổ ứng dụng'}
+
+            save_path = window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                save_filename=suggested_name,
+                file_types=('CSV Files (*.csv)',)
+            )
+
+            if not save_path:
+                return {'success': False, 'error': 'Đã hủy lưu file'}
+
+            # save_path có thể là tuple hoặc string tuỳ platform
+            if isinstance(save_path, (list, tuple)):
+                save_path = save_path[0]
+
+            # Đảm bảo có đuôi .csv
+            if not save_path.lower().endswith('.csv'):
+                save_path += '.csv'
+
+            shutil.copy2(result_path, save_path)
+            return {'success': True, 'message': f'Đã lưu file: {os.path.basename(save_path)}', 'path': save_path}
+
+        except Exception as e:
+            return {'success': False, 'error': f'Lỗi lưu file: {str(e)}'}
+
+
 if __name__ == '__main__':
     print("\n" + "="*60)
-    print("📱 PHONE CRAWLER - Unified Backend")
+    print("📱 PHONE CRAWLER - Desktop Application")
     print("="*60)
-    print("🌐 Truy cập: http://localhost:8080")
-    print("📡 Nguồn: Vinaphone | Mobifone | Simthanglong")
-    print("💡 Nhấn Ctrl+C để dừng server")
+    
+    port = find_free_port()
+    api = Api()
+    
+    # Chạy server Flask trong một luồng riêng
+    server_thread = threading.Thread(target=start_flask, args=(port,), daemon=True)
+    server_thread.start()
+    
+    # Khởi chạy cửa sổ phần mềm độc lập (Webview)
+    print(f"🌐 Đang mở ứng dụng tại cổng nội bộ: {port}")
+    webview.create_window(
+        'Phần mềm Tìm Số Điện Thoại',
+        f'http://localhost:{port}',
+        width=1280,
+        height=800,
+        resizable=True,
+        min_size=(1024, 600),
+        js_api=api
+    )
+    webview.start()
     print("="*60 + "\n")
-    app.run(debug=False, port=8080, threaded=True)

@@ -1613,9 +1613,60 @@
             logContainer.scrollTop = logContainer.scrollHeight;
         }
 
+        // ============== FILE DOWNLOAD HELPER ==============
+        // Kiểm tra có đang chạy trong pywebview (ứng dụng đóng gói) không
+        function isInPywebview() {
+            return !!(window.pywebview && window.pywebview.api);
+        }
+
+        async function downloadViaBlob(url, source) {
+            // Nếu đang chạy trong pywebview → dùng native file dialog
+            if (isInPywebview()) {
+                try {
+                    const result = await window.pywebview.api.save_csv(source);
+                    if (result && result.success) {
+                        showToast(result.message || 'Đã lưu file thành công', 'success');
+                    } else {
+                        const errMsg = (result && result.error) || 'Không thể lưu file';
+                        if (errMsg !== 'Đã hủy lưu file') {
+                            showToast(errMsg, 'error');
+                        }
+                    }
+                } catch (err) {
+                    showToast('Lỗi lưu file: ' + err.message, 'error');
+                }
+                return;
+            }
+
+            // Fallback: chạy trong trình duyệt thông thường → dùng blob download
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    const errData = await response.json().catch(() => ({}));
+                    showToast(errData.error || 'Không thể tải file', 'error');
+                    return;
+                }
+                const disposition = response.headers.get('Content-Disposition') || '';
+                let filename = 'results.csv';
+                const match = disposition.match(/filename[^;=\n]*=(['"]?)([^'"\n;]*)/i);
+                if (match && match[2]) filename = decodeURIComponent(match[2]);
+                const blob = await response.blob();
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => { URL.revokeObjectURL(blobUrl); a.remove(); }, 200);
+                showToast('Đã tải file: ' + filename, 'success');
+            } catch (err) {
+                showToast('Lỗi tải file: ' + err.message, 'error');
+            }
+        }
+
         // ============== DOWNLOAD & CLEAR (CRAWL) ==============
         downloadBtn.addEventListener('click', () => {
-            window.location.href = getApiBase() + '/api/download?source=' + currentSource;
+            downloadViaBlob(getApiBase() + '/api/download?source=' + currentSource, currentSource);
         });
 
         stopBtn.addEventListener('click', async () => {
@@ -1904,7 +1955,7 @@
 
         // ============== DOWNLOAD & CLEAR (CHECK) ==============
         checkDownloadBtn.addEventListener('click', () => {
-            window.location.href = CHECK_API_BASE + '/api/download?source=check';
+            downloadViaBlob(CHECK_API_BASE + '/api/download?source=check', 'check');
         });
 
         checkClearBtn.addEventListener('click', async () => {

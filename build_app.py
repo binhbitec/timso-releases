@@ -11,9 +11,9 @@ import subprocess
 import shutil
 
 # App configuration
-APP_NAME = "PhoneCrawler"
+APP_NAME = "TimSoDienThoai"
 MAIN_SCRIPT = "app.py"  # Main entry point
-ICON_FILE = None  # Can add .icns file path here
+ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "AppIcon.icns")
 
 # Get the directory where this script is located
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -24,9 +24,12 @@ def run_command(cmd, description):
     print(f"\n{'='*50}")
     print(f"🔧 {description}")
     print(f"{'='*50}")
-    print(f"$ {cmd}\n")
+    if isinstance(cmd, list):
+        print(f"$ {' '.join(cmd)}\n")
+    else:
+        print(f"$ {cmd}\n")
     
-    result = subprocess.run(cmd, shell=True)
+    result = subprocess.run(cmd, shell=not isinstance(cmd, list))
     if result.returncode != 0:
         print(f"❌ Lỗi: {description}")
         return False
@@ -106,6 +109,62 @@ def build_app():
         "--collect-all", "charset_normalizer",
         "--collect-all", "certifi",
         
+        # Exclude conflicting Qt bindings (pywebview on macOS doesn't need them)
+        "--exclude-module", "PySide6",
+        "--exclude-module", "PyQt5",
+        "--exclude-module", "PyQt6",
+        "--exclude-module", "PySide2",
+        "--exclude-module", "qtpy",
+        
+        # Exclude heavy packages not needed by this app
+        "--exclude-module", "torch",
+        "--exclude-module", "torchvision",
+        "--exclude-module", "torchaudio",
+        "--exclude-module", "tensorflow",
+        "--exclude-module", "transformers",
+        "--exclude-module", "scipy",
+        "--exclude-module", "sklearn",
+        "--exclude-module", "scikit-learn",
+        "--exclude-module", "matplotlib",
+        "--exclude-module", "numpy.distutils",
+        "--exclude-module", "cv2",
+        "--exclude-module", "PIL",
+        "--exclude-module", "bokeh",
+        "--exclude-module", "dask",
+        "--exclude-module", "distributed",
+        "--exclude-module", "numba",
+        "--exclude-module", "llvmlite",
+        "--exclude-module", "h5py",
+        "--exclude-module", "tables",
+        "--exclude-module", "pyarrow",
+        "--exclude-module", "sqlalchemy",
+        "--exclude-module", "notebook",
+        "--exclude-module", "jupyterlab",
+        "--exclude-module", "IPython",
+        "--exclude-module", "ipykernel",
+        "--exclude-module", "ipywidgets",
+        "--exclude-module", "zmq",
+        "--exclude-module", "yt_dlp",
+        "--exclude-module", "av",
+        "--exclude-module", "botocore",
+        "--exclude-module", "boto3",
+        "--exclude-module", "tkinter",
+        "--exclude-module", "test",
+        "--exclude-module", "pytest",
+        "--exclude-module", "docutils",
+        "--exclude-module", "sphinx",
+        "--exclude-module", "black",
+        "--exclude-module", "yapf_third_party",
+        "--exclude-module", "jedi",
+        "--exclude-module", "parso",
+        "--exclude-module", "pydantic",
+        "--exclude-module", "Cryptodome",
+        "--exclude-module", "openpyxl",
+        "--exclude-module", "rich",
+        
+        # pywebview support
+        "--hidden-import", "webview",
+        
         # Main script
         MAIN_SCRIPT
     ]
@@ -114,8 +173,7 @@ def build_app():
     if ICON_FILE and os.path.exists(ICON_FILE):
         pyinstaller_cmd.extend(["--icon", ICON_FILE])
     
-    cmd = " ".join(pyinstaller_cmd)
-    if not run_command(cmd, "Build ứng dụng với PyInstaller"):
+    if not run_command(pyinstaller_cmd, "Build ứng dụng với PyInstaller"):
         return False
     
     # Step 4: Create necessary directories in dist
