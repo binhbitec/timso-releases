@@ -26,6 +26,7 @@ from selenium.common.exceptions import (
 from webdriver_manager.chrome import ChromeDriverManager
 import os
 import sys
+import shutil
 import threading
 import random
 import re
@@ -113,7 +114,66 @@ crawl_locks  = {s: threading.Lock() for s in SOURCES}
 
 # ─── ChromeDriver cache ────────────────────────────────────────────────────────
 cached_driver_path = None
+cached_chrome_binary = None
 driver_path_lock = threading.Lock()
+
+
+def _find_chrome_binary():
+    """Locate the Chrome (or Chromium-based) browser executable.
+
+    Selenium's "cannot find Chrome binary" error happens when the browser is
+    installed in a non-default location, so we probe the common install paths
+    on each OS and fall back to whatever is on PATH.
+    """
+    candidates = []
+    if sys.platform == 'win32':
+        env_paths = [
+            os.environ.get('PROGRAMFILES', r'C:\Program Files'),
+            os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)'),
+            os.environ.get('LOCALAPPDATA', os.path.expanduser(r'~\AppData\Local')),
+        ]
+        for base in env_paths:
+            if not base:
+                continue
+            candidates.append(os.path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+            candidates.append(os.path.join(base, 'Google', 'Chrome Beta', 'Application', 'chrome.exe'))
+            candidates.append(os.path.join(base, 'Chromium', 'Application', 'chrome.exe'))
+            candidates.append(os.path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
+    elif sys.platform == 'darwin':
+        candidates += [
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta',
+            '/Applications/Chromium.app/Contents/MacOS/Chromium',
+            os.path.expanduser('~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+        ]
+    else:
+        candidates += [
+            '/usr/bin/google-chrome',
+            '/usr/bin/google-chrome-stable',
+            '/usr/bin/chromium',
+            '/usr/bin/chromium-browser',
+            '/snap/bin/chromium',
+        ]
+
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+
+    # Last resort: PATH lookup
+    for name in ('google-chrome', 'chrome', 'chromium', 'chromium-browser', 'chrome.exe', 'msedge.exe'):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def get_chrome_binary():
+    global cached_chrome_binary
+    with driver_path_lock:
+        if cached_chrome_binary is None:
+            cached_chrome_binary = _find_chrome_binary() or ''
+        return cached_chrome_binary or None
+
 
 def get_driver_path():
     global cached_driver_path
@@ -161,15 +221,26 @@ def _stop_requested(source):
 
 
 # ─── Unified Chrome driver factory ─────────────────────────────────────────────
-DEFAULT_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
-)
+if sys.platform == 'win32':
+    DEFAULT_UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+    )
+else:
+    DEFAULT_UA = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+    )
 _BASE_CHROME_ARGS = (
     "--headless=new", "--disable-gpu", "--window-size=1920,1080",
     "--no-sandbox", "--disable-dev-shm-usage",
     "--disable-blink-features=AutomationControlled",
 )
+
+
+class ChromeNotInstalledError(WebDriverException):
+    """Raised when no Chrome/Chromium binary can be located on the system."""
+
 
 def _create_chrome_driver(extra_args=None, prefs=None, page_load_strategy=None,
                           page_load_timeout=None, implicit_wait=None, user_agent=DEFAULT_UA):
@@ -184,8 +255,29 @@ def _create_chrome_driver(extra_args=None, prefs=None, page_load_strategy=None,
         opts.add_experimental_option("prefs", prefs)
     if page_load_strategy:
         opts.page_load_strategy = page_load_strategy
+
+    chrome_binary = get_chrome_binary()
+    if chrome_binary:
+        opts.binary_location = chrome_binary
+    elif sys.platform == 'win32':
+        raise ChromeNotInstalledError(
+            "Không tìm thấy trình duyệt Google Chrome trên máy. "
+            "Vui lòng tải và cài đặt Chrome tại https://www.google.com/chrome/ "
+            "rồi khởi động lại ứng dụng."
+        )
+
     service = Service(get_driver_path())
-    driver = webdriver.Chrome(service=service, options=opts)
+    try:
+        driver = webdriver.Chrome(service=service, options=opts)
+    except WebDriverException as e:
+        msg = str(e)
+        if 'cannot find Chrome binary' in msg or 'binary not found' in msg.lower():
+            raise ChromeNotInstalledError(
+                "Không tìm thấy trình duyệt Google Chrome. "
+                "Vui lòng cài đặt Chrome tại https://www.google.com/chrome/ "
+                "rồi mở lại ứng dụng."
+            ) from e
+        raise
     if page_load_timeout is not None:
         driver.set_page_load_timeout(page_load_timeout)
     if implicit_wait is not None:
@@ -1475,7 +1567,6 @@ def start_flask(port):
 # ══════════════════════════════════════════════════════════════════════════════
 #  Pywebview JS API – cho phép JavaScript gọi hàm Python (native file dialog)
 # ══════════════════════════════════════════════════════════════════════════════
-import shutil
 
 class Api:
     """API class exposed to pywebview JavaScript via window.pywebview.api"""
