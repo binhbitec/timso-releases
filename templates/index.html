@@ -908,12 +908,29 @@
         }
         .btn-license:hover { box-shadow: 0 8px 20px rgba(99, 102, 241, 0.3); transform: translateY(-1px); }
         .btn-license:disabled { opacity: 0.7; cursor: not-allowed; }
+        .license-close-btn {
+            position: absolute; top: 12px; right: 12px; width: 32px; height: 32px;
+            border-radius: 50%; border: none; background: #f1f5f9; color: #64748b;
+            font-size: 1.2rem; cursor: pointer; display: flex; align-items: center; justify-content: center;
+            transition: all 0.2s;
+        }
+        .license-close-btn:hover { background: #e2e8f0; color: #1e1b4b; }
+        .license-card { position: relative; }
         .license-badge {
             position: absolute; top: 16px; right: 16px; padding: 6px 12px; border-radius: 20px;
-            font-size: 0.8rem; font-weight: 600; display: none; align-items: center; gap: 6px;
-            cursor: pointer; background: rgba(16, 185, 129, 0.1); color: #059669; border: 1px solid rgba(16, 185, 129, 0.2);
+            font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+            cursor: pointer; transition: all 0.2s;
+            background: rgba(99, 102, 241, 0.1); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.25);
         }
-        .license-badge:hover { background: rgba(16, 185, 129, 0.2); }
+        .license-badge:hover { background: rgba(99, 102, 241, 0.2); }
+        .license-badge.valid {
+            background: rgba(16, 185, 129, 0.1); color: #059669; border-color: rgba(16, 185, 129, 0.2);
+        }
+        .license-badge.valid:hover { background: rgba(16, 185, 129, 0.2); }
+        .license-badge.expired {
+            background: rgba(239, 68, 68, 0.1); color: #dc2626; border-color: rgba(239, 68, 68, 0.25);
+        }
+        .license-badge.expired:hover { background: rgba(239, 68, 68, 0.2); }
         .trial-watermark {
             position: fixed;
             bottom: 20px;
@@ -934,6 +951,12 @@
         }
         .trial-watermark svg { color: #facc15; }
         .trial-watermark .countdown { font-family: 'SF Mono', monospace; font-size: 1rem; color: #facc15; }
+        .trial-watermark.expired {
+            background: rgba(127, 29, 29, 0.92);
+            border-color: rgba(239, 68, 68, 0.4);
+        }
+        .trial-watermark.expired svg,
+        .trial-watermark.expired .countdown { color: #fecaca; }
     </style>
 </head>
 
@@ -1228,15 +1251,16 @@
     </div>
 
     <!-- License Overlay -->
-    <div id="license-badge" class="license-badge" onclick="showLicenseInfo()">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>
-        <span id="license-badge-text">Bản quyền hợp lệ</span>
+    <div id="license-badge" class="license-badge" onclick="onLicenseBadgeClick()">
+        <svg id="license-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
+        <span id="license-badge-text">Nhập License Key</span>
     </div>
 
     <div id="license-overlay" style="display: none;">
         <div class="license-card">
+            <button class="license-close-btn" onclick="closeLicenseOverlay()" title="Đóng" aria-label="Đóng">&times;</button>
             <h2 class="license-title">Kích Hoạt Bản Quyền</h2>
-            <p class="license-desc">Vui lòng nhập License Key để sử dụng phần mềm.</p>
+            <p class="license-desc">Vui lòng nhập License Key để sử dụng phần mềm không giới hạn.</p>
             
             <div class="license-input-group">
                 <label class="license-label">Mã Máy Tính (Machine ID):</label>
@@ -1280,69 +1304,114 @@
         let currentMachineId = '';
         let currentExpiry = null;
         let trialInterval = null;
+        let isLicenseValid = false;
+        let isTrialExpired = false;
+
+        const LICENSE_ICON_KEY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>';
+        const LICENSE_ICON_SHIELD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>';
+
+        function updateLicenseBadge(state) {
+            // state: 'valid' | 'trial' | 'expired'
+            const badge = document.getElementById('license-badge');
+            const text = document.getElementById('license-badge-text');
+            const iconHolder = document.getElementById('license-badge-icon');
+            badge.classList.remove('valid', 'expired');
+            if (state === 'valid') {
+                badge.classList.add('valid');
+                text.textContent = 'Bản quyền hợp lệ';
+                if (iconHolder) iconHolder.outerHTML = LICENSE_ICON_SHIELD.replace('<svg ', '<svg id="license-badge-icon" ');
+            } else {
+                if (state === 'expired') badge.classList.add('expired');
+                text.textContent = 'Nhập License Key';
+                if (iconHolder) iconHolder.outerHTML = LICENSE_ICON_KEY.replace('<svg ', '<svg id="license-badge-icon" ');
+            }
+            badge.style.display = 'inline-flex';
+        }
+
+        function onLicenseBadgeClick() {
+            if (isLicenseValid) {
+                showLicenseInfo();
+            } else {
+                openLicenseOverlay();
+            }
+        }
+
+        function openLicenseOverlay() {
+            document.getElementById('license-error').textContent = '';
+            document.getElementById('license-overlay').style.display = 'flex';
+        }
+
+        function closeLicenseOverlay() {
+            document.getElementById('license-overlay').style.display = 'none';
+        }
 
         function startTrialCountdown(secondsLeft) {
             if (trialInterval) clearInterval(trialInterval);
             let left = Math.floor(secondsLeft);
-            
+            const watermark = document.getElementById('trial-watermark');
+            watermark.classList.remove('expired');
+            watermark.querySelector('span').innerHTML = 'Dùng thử: <span class="countdown" id="trial-countdown">03:00</span>';
+
             const updateUI = () => {
                 if (left <= 0) {
                     clearInterval(trialInterval);
-                    document.getElementById('trial-countdown').textContent = "00:00";
-                    document.getElementById('license-overlay').style.display = 'flex';
-                    document.getElementById('trial-watermark').style.display = 'none';
-                    showToast("Đã hết thời gian dùng thử (3 phút).", "error");
+                    isTrialExpired = true;
+                    watermark.classList.add('expired');
+                    watermark.querySelector('span').innerHTML = '⛔ Hết dùng thử — Tắt và mở lại để tiếp tục';
+                    watermark.style.display = 'flex';
+                    updateLicenseBadge('expired');
+                    showToast("Đã hết thời gian dùng thử (3 phút). Tắt và mở lại phần mềm để dùng tiếp 3 phút nữa, hoặc nhập License Key để dùng không giới hạn. Bạn vẫn có thể tải kết quả đã thu thập.", "error", 8000);
                     return;
                 }
                 const m = Math.floor(left / 60).toString().padStart(2, '0');
                 const s = (left % 60).toString().padStart(2, '0');
-                document.getElementById('trial-countdown').textContent = `${m}:${s}`;
+                const cd = document.getElementById('trial-countdown');
+                if (cd) cd.textContent = `${m}:${s}`;
                 left--;
             };
-            
+
             updateUI();
             trialInterval = setInterval(updateUI, 1000);
         }
 
         async function checkLicense() {
             try {
-                // Hiển thị loading overlay ban đầu
-                if (!document.getElementById('trial-watermark').style.display || document.getElementById('trial-watermark').style.display === 'none') {
-                    document.getElementById('license-overlay').style.display = 'flex';
-                }
-                
                 const res = await fetch('/api/license/status');
                 const data = await res.json();
                 currentMachineId = data.machineId;
                 document.getElementById('license-machine-id').textContent = currentMachineId;
 
                 if (data.valid) {
-                    document.getElementById('license-overlay').style.display = 'none';
-                    document.getElementById('license-badge').style.display = 'flex';
+                    isLicenseValid = true;
+                    isTrialExpired = false;
+                    closeLicenseOverlay();
+                    updateLicenseBadge('valid');
                     document.getElementById('trial-watermark').style.display = 'none';
                     if (trialInterval) clearInterval(trialInterval);
-                    
+
                     currentExpiry = data.expiryDate;
                     if (data.warning) {
                         showToast(data.warning, 'warning');
                     }
                 } else {
-                    document.getElementById('license-badge').style.display = 'none';
+                    isLicenseValid = false;
                     if (data.trialTimeLeft > 0) {
-                        document.getElementById('license-overlay').style.display = 'none';
+                        isTrialExpired = false;
                         document.getElementById('trial-watermark').style.display = 'flex';
+                        updateLicenseBadge('trial');
                         startTrialCountdown(data.trialTimeLeft);
                     } else {
-                        document.getElementById('license-overlay').style.display = 'flex';
-                        document.getElementById('trial-watermark').style.display = 'none';
-                    }
-                    if (data.error && data.error !== 'Chưa kích hoạt bản quyền.') {
-                        document.getElementById('license-error').textContent = data.error;
+                        isTrialExpired = true;
+                        const watermark = document.getElementById('trial-watermark');
+                        watermark.classList.add('expired');
+                        watermark.querySelector('span').innerHTML = '⛔ Hết dùng thử — Tắt và mở lại để tiếp tục';
+                        watermark.style.display = 'flex';
+                        updateLicenseBadge('expired');
                     }
                 }
             } catch (err) {
                 console.error("Lỗi kiểm tra license:", err);
-                document.getElementById('license-error').textContent = "Không thể kết nối đến máy chủ nội bộ.";
+                updateLicenseBadge('trial');
             }
         }
 

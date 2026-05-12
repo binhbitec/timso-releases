@@ -1492,9 +1492,8 @@ def index():
 
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
-    lic = get_saved_license()
-    if not lic and LICENSE_API_URL != "YOUR_GOOGLE_APPS_SCRIPT_URL_HERE":
-        return jsonify({'error': 'Bạn cần kích hoạt bản quyền để sử dụng.'}), 403
+    if not is_trial_valid():
+        return jsonify({'error': 'Hết thời gian dùng thử (3 phút). Vui lòng tắt và mở lại phần mềm để tiếp tục, hoặc nhập License Key để sử dụng không giới hạn.'}), 403
 
     source = request.args.get('source', 'vinaphone')
     if not _valid_source(source):
@@ -1562,7 +1561,7 @@ def start_crawl():
         return jsonify({'error': 'Đang có tiến trình đang chạy'}), 400
 
     if not is_trial_valid():
-        return jsonify({'error': 'Hết thời gian dùng thử (3 phút). Vui lòng kích hoạt bản quyền.'}), 400
+        return jsonify({'error': 'Hết thời gian dùng thử (3 phút). Vui lòng tắt và mở lại phần mềm để tiếp tục, hoặc nhập License Key để sử dụng không giới hạn.'}), 400
 
     # Reset stop flag
     with crawl_locks[source]:
