@@ -75,6 +75,8 @@ os.makedirs(RESULTS_DIR, exist_ok=True)
 # TODO: Thay thế bằng URL API Google Sheets của Admin
 LICENSE_API_URL = "https://script.google.com/macros/s/AKfycbw5LEnMmzgXIki5XzihIYuzUlrKB1EgqkbbCDYRfeA6Idkyb4yqJdh5G_u9XWlAZEw/exec"
 LICENSE_FILE = os.path.join(APP_DATA_DIR, 'license.json')
+APP_START_TIME = time.time()
+TRIAL_DURATION = 180  # 3 phút
 
 def get_machine_id():
     # Lấy MAC address kết hợp với một chút OS info để tạo ID duy nhất cho máy
@@ -120,6 +122,40 @@ def activate_license_online(key, machine_id):
         return resp.json()
     except Exception as e:
         return {"success": False, "error": f"Lỗi kết nối server: {str(e)}"}
+
+def deactivate_license_online(key, machine_id):
+    if not LICENSE_API_URL or LICENSE_API_URL == "YOUR_GOOGLE_APPS_SCRIPT_URL_HERE":
+        return {"success": True, "message": "Development mode"}
+        
+    try:
+        payload = {
+            "action": "deactivate",
+            "key": key,
+            "machineId": machine_id
+        }
+        resp = requests.post(LICENSE_API_URL, json=payload, timeout=8)
+        return resp.json()
+    except Exception as e:
+        return {"success": False, "error": f"Lỗi kết nối server: {str(e)}"}
+
+def is_trial_valid():
+    saved = get_saved_license()
+    if saved:
+        expiry = saved.get("expiryDate")
+        if expiry:
+            try:
+                exp_date = datetime.fromisoformat(expiry.replace('Z', '+00:00')).replace(tzinfo=None)
+                if datetime.utcnow() > exp_date:
+                    pass # expired
+                else:
+                    return True
+            except Exception:
+                pass
+        else:
+            return True
+            
+    now = time.time()
+    return (now - APP_START_TIME) <= TRIAL_DURATION
 
 
 # ─── Constants ─────────────────────────────────────────────────────────────────
@@ -689,6 +725,10 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
                 if state['stop_requested']:
                     add_log(source, "🛑 Đã dừng theo yêu cầu")
                     break
+                if not is_trial_valid():
+                    state['stop_requested'] = True
+                    add_log(source, "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
+                    break
                 state['progress'] = i + 1
                 state['current_pattern'] = pattern
             add_log(source, f"[{i+1}/{len(patterns)}] Xử lý: {pattern}")
@@ -805,6 +845,10 @@ def run_crawl_mobifone(patterns):
             with lock:
                 if state['stop_requested']:
                     add_log(source, "🛑 Đã dừng theo yêu cầu")
+                    break
+                if not is_trial_valid():
+                    state['stop_requested'] = True
+                    add_log(source, "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
                     break
                 state['progress'] = i + 1
                 state['current_pattern'] = pattern
@@ -1212,6 +1256,7 @@ def run_crawl_simthanglong(patterns, prefixes=None):
 
         add_log(source, f"🔄 Bắt đầu crawl song song...")
         def _stl_worker(args):
+                if _stop_requested('simthanglong'): return set()
                 pattern_w, prefixes_w, idx, total = args
                 with crawl_locks['simthanglong']:
                     crawl_states['simthanglong']['current_pattern'] = pattern_w
@@ -1224,6 +1269,11 @@ def run_crawl_simthanglong(patterns, prefixes=None):
                 for args in worker_args
             }
             for future in as_completed(future_map):
+                if not is_trial_valid():
+                    with crawl_locks['simthanglong']:
+                        crawl_states['simthanglong']['stop_requested'] = True
+                    add_log('simthanglong', "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
+                
                 pat = future_map[future]
                 completed += 1
                 try:
@@ -1394,6 +1444,10 @@ def run_check_phones(phones, only_existing=True, concurrency=CHECK_DEFAULT_CONCU
                 if state['stop_requested']:
                     add_log(source, "🛑 Đã dừng theo yêu cầu")
                     break
+                if not is_trial_valid():
+                    state['stop_requested'] = True
+                    add_log(source, "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
+                    break
             start = bi * batch_size
             batch = phones[start:start + batch_size]
             add_log(source, f"📦 Batch {bi+1}/{batch_count} (số {start+1}–{start+len(batch)})")
@@ -1507,6 +1561,9 @@ def start_crawl():
     if state['is_running']:
         return jsonify({'error': 'Đang có tiến trình đang chạy'}), 400
 
+    if not is_trial_valid():
+        return jsonify({'error': 'Hết thời gian dùng thử (3 phút). Vui lòng kích hoạt bản quyền.'}), 400
+
     # Reset stop flag
     with crawl_locks[source]:
         crawl_states[source]['stop_requested'] = False
@@ -1615,13 +1672,14 @@ def clear_results():
 def license_status():
     machine_id = get_machine_id()
     saved = get_saved_license()
+    now = time.time()
+    trial_time_left = max(0, TRIAL_DURATION - (now - APP_START_TIME))
     
     if not saved:
-        return jsonify({"valid": False, "machineId": machine_id, "error": "Chưa kích hoạt bản quyền."})
+        return jsonify({"valid": False, "machineId": machine_id, "trialTimeLeft": trial_time_left, "error": "Chưa kích hoạt bản quyền."})
         
     key = saved.get("key")
     last_checked = saved.get("lastChecked", 0)
-    now = time.time()
     
     # Cache 3 days = 3 * 24 * 3600 = 259200 seconds
     if now - last_checked < 259200:
@@ -1632,7 +1690,7 @@ def license_status():
                 # ISO format parse
                 exp_date = datetime.fromisoformat(expiry.replace('Z', '+00:00')).replace(tzinfo=None)
                 if datetime.utcnow() > exp_date:
-                    return jsonify({"valid": False, "machineId": machine_id, "error": "Bản quyền đã hết hạn."})
+                    return jsonify({"valid": False, "machineId": machine_id, "trialTimeLeft": trial_time_left, "error": "Bản quyền đã hết hạn."})
             except Exception:
                 pass
         return jsonify({"valid": True, "machineId": machine_id, "expiryDate": expiry, "cached": True})
@@ -1643,7 +1701,7 @@ def license_status():
         # Cho phép dùng tiếp trong 3 ngày tính từ lần check online cuối cùng thành công (vẫn là cache)
         if now - last_checked < 259200:
              return jsonify({"valid": True, "machineId": machine_id, "expiryDate": saved.get("expiryDate"), "cached": True, "warning": "Không có mạng, dùng tạm."})
-        return jsonify({"valid": False, "machineId": machine_id, "error": "Quá thời hạn kiểm tra offline. Vui lòng kết nối mạng."})
+        return jsonify({"valid": False, "machineId": machine_id, "trialTimeLeft": trial_time_left, "error": "Quá thời hạn kiểm tra offline. Vui lòng kết nối mạng."})
         
     if res.get("success"):
         # Update cache
@@ -1661,7 +1719,29 @@ def license_status():
             os.remove(LICENSE_FILE)
         except OSError:
             pass
-        return jsonify({"valid": False, "machineId": machine_id, "error": res.get("error", "Key không hợp lệ.")})
+        return jsonify({"valid": False, "machineId": machine_id, "trialTimeLeft": trial_time_left, "error": res.get("error", "Key không hợp lệ.")})
+
+
+@app.route('/api/license/deactivate', methods=['POST'])
+def license_deactivate():
+    saved = get_saved_license()
+    if not saved:
+        return jsonify({"success": False, "error": "Chưa có bản quyền nào được kích hoạt trên máy này."})
+        
+    key = saved.get("key")
+    machine_id = get_machine_id()
+    res = deactivate_license_online(key, machine_id)
+    
+    if res.get("success"):
+        try:
+            if os.path.exists(LICENSE_FILE):
+                os.remove(LICENSE_FILE)
+        except OSError:
+            pass
+        return jsonify({"success": True})
+    else:
+        return jsonify({"success": False, "error": res.get("error", "Không thể hủy kích hoạt lúc này. Vui lòng thử lại sau.")})
+
 
 
 @app.route('/api/license/activate', methods=['POST'])

@@ -914,6 +914,26 @@
             cursor: pointer; background: rgba(16, 185, 129, 0.1); color: #059669; border: 1px solid rgba(16, 185, 129, 0.2);
         }
         .license-badge:hover { background: rgba(16, 185, 129, 0.2); }
+        .trial-watermark {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(17, 24, 39, 0.85);
+            color: #fff;
+            padding: 10px 16px;
+            border-radius: 30px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            display: none;
+            align-items: center;
+            gap: 8px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
+            z-index: 9998;
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .trial-watermark svg { color: #facc15; }
+        .trial-watermark .countdown { font-family: 'SF Mono', monospace; font-size: 1rem; color: #facc15; }
     </style>
 </head>
 
@@ -1236,6 +1256,11 @@
         </div>
     </div>
 
+    <div id="trial-watermark" class="trial-watermark">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        <span>Dùng thử: <span class="countdown" id="trial-countdown">03:00</span></span>
+    </div>
+
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
@@ -1254,11 +1279,37 @@
         // ===== License Validation =====
         let currentMachineId = '';
         let currentExpiry = null;
+        let trialInterval = null;
+
+        function startTrialCountdown(secondsLeft) {
+            if (trialInterval) clearInterval(trialInterval);
+            let left = Math.floor(secondsLeft);
+            
+            const updateUI = () => {
+                if (left <= 0) {
+                    clearInterval(trialInterval);
+                    document.getElementById('trial-countdown').textContent = "00:00";
+                    document.getElementById('license-overlay').style.display = 'flex';
+                    document.getElementById('trial-watermark').style.display = 'none';
+                    showToast("Đã hết thời gian dùng thử (3 phút).", "error");
+                    return;
+                }
+                const m = Math.floor(left / 60).toString().padStart(2, '0');
+                const s = (left % 60).toString().padStart(2, '0');
+                document.getElementById('trial-countdown').textContent = `${m}:${s}`;
+                left--;
+            };
+            
+            updateUI();
+            trialInterval = setInterval(updateUI, 1000);
+        }
 
         async function checkLicense() {
             try {
-                // Hiển thị loading overlay
-                document.getElementById('license-overlay').style.display = 'flex';
+                // Hiển thị loading overlay ban đầu
+                if (!document.getElementById('trial-watermark').style.display || document.getElementById('trial-watermark').style.display === 'none') {
+                    document.getElementById('license-overlay').style.display = 'flex';
+                }
                 
                 const res = await fetch('/api/license/status');
                 const data = await res.json();
@@ -1268,12 +1319,23 @@
                 if (data.valid) {
                     document.getElementById('license-overlay').style.display = 'none';
                     document.getElementById('license-badge').style.display = 'flex';
+                    document.getElementById('trial-watermark').style.display = 'none';
+                    if (trialInterval) clearInterval(trialInterval);
+                    
                     currentExpiry = data.expiryDate;
                     if (data.warning) {
                         showToast(data.warning, 'warning');
                     }
                 } else {
-                    document.getElementById('license-overlay').style.display = 'flex';
+                    document.getElementById('license-badge').style.display = 'none';
+                    if (data.trialTimeLeft > 0) {
+                        document.getElementById('license-overlay').style.display = 'none';
+                        document.getElementById('trial-watermark').style.display = 'flex';
+                        startTrialCountdown(data.trialTimeLeft);
+                    } else {
+                        document.getElementById('license-overlay').style.display = 'flex';
+                        document.getElementById('trial-watermark').style.display = 'none';
+                    }
                     if (data.error && data.error !== 'Chưa kích hoạt bản quyền.') {
                         document.getElementById('license-error').textContent = data.error;
                     }
@@ -1316,12 +1378,32 @@
             }
         }
 
+        async function deactivateLicense() {
+            if (!confirm("Bạn có chắc chắn muốn hủy kích hoạt bản quyền trên máy này?")) return;
+            try {
+                const res = await fetch('/api/license/deactivate', { method: 'POST' });
+                const data = await res.json();
+                if (data.success) {
+                    alert("Hủy kích hoạt thành công!");
+                    window.location.reload();
+                } else {
+                    alert("Lỗi: " + data.error);
+                }
+            } catch (err) {
+                alert("Lỗi kết nối.");
+            }
+        }
+
         function showLicenseInfo() {
+            let msg = "Bản quyền hợp lệ.\n";
             if (currentExpiry) {
                 const d = new Date(currentExpiry);
-                alert(`Bản quyền hợp lệ.\nNgày hết hạn: ${d.toLocaleDateString('vi-VN')}\nMã máy: ${currentMachineId}`);
-            } else {
-                alert(`Bản quyền hợp lệ.\nMã máy: ${currentMachineId}`);
+                msg += `Ngày hết hạn: ${d.toLocaleDateString('vi-VN')}\n`;
+            }
+            msg += `Mã máy: ${currentMachineId}\n\nBạn có muốn Hủy Kích Hoạt để chuyển sang máy khác không?`;
+            
+            if (confirm(msg)) {
+                deactivateLicense();
             }
         }
 
