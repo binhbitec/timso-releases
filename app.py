@@ -279,11 +279,26 @@ def get_chrome_binary():
         return cached_chrome_binary or None
 
 
+def _clear_macos_quarantine(path):
+    """Remove macOS quarantine / provenance xattrs so Gatekeeper won't kill the binary."""
+    if sys.platform != 'darwin':
+        return
+    try:
+        import subprocess
+        # Clear xattrs on the binary itself and its parent directory
+        parent = os.path.dirname(path)
+        subprocess.run(['xattr', '-cr', parent], capture_output=True, timeout=10)
+        subprocess.run(['xattr', '-cr', path], capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
 def get_driver_path():
     global cached_driver_path
     with driver_path_lock:
         if cached_driver_path is None:
             cached_driver_path = ChromeDriverManager().install()
+            _clear_macos_quarantine(cached_driver_path)
         return cached_driver_path
 
 # ─── Helpers ───────────────────────────────────────────────────────────────────
