@@ -834,8 +834,11 @@ def run_crawl_vinaphone(patterns, prefixes, plan_types=None):
 #  MOBIFONE CRAWLER
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _mobi_create_driver():
-    return _create_chrome_driver()
+MOBI_URL          = "https://chonso.mobifone.vn/so-dep"
+MOBI_POOL_SIZE    = 2
+MOBI_MAX_WORKERS  = 2
+
+mobi_driver_pool = None  # DriverPool instance (reset per run)
 
 
 MOBI_SEARCH_INPUT_SELECTORS = (
@@ -848,6 +851,42 @@ MOBI_SEARCH_INPUT_SELECTORS = (
     "input[type='search']",
     "input[type='text']",
 )
+
+MOBI_ROW_SELECTOR        = "tr:nth-child(n+2) > td:nth-child(1) > span"
+MOBI_FIRST_ROW_SELECTOR  = "tr:nth-child(2) > td:nth-child(1) > span"
+
+
+def _mobi_create_driver():
+    """Tuned Chrome driver: images off, eager load, short waits — then preload Mobifone page."""
+    driver = _create_chrome_driver(
+        extra_args=[
+            "--disable-extensions", "--disable-infobars",
+            "--blink-settings=imagesEnabled=false", "--disable-notifications",
+            "--disable-logging", "--disable-background-networking",
+            "--disable-default-apps", "--disable-sync", "--disable-translate",
+            "--metrics-recording-only", "--mute-audio", "--no-first-run",
+        ],
+        prefs={
+            "profile.managed_default_content_settings.images": 2,
+            "profile.default_content_setting_values.notifications": 2,
+            "profile.managed_default_content_settings.plugins": 2,
+            "profile.managed_default_content_settings.popups": 2,
+        },
+        page_load_strategy='eager',
+        page_load_timeout=25,
+        implicit_wait=1,
+    )
+    try:
+        driver.get(MOBI_URL)
+        WebDriverWait(driver, 20).until(
+            lambda d: any(
+                d.find_elements(By.CSS_SELECTOR, sel)
+                for sel in MOBI_SEARCH_INPUT_SELECTORS
+            )
+        )
+    except Exception:
+        pass
+    return driver
 
 
 def _mobi_find_search_input(wait):
@@ -870,7 +909,7 @@ def _mobi_find_search_input(wait):
 
 
 def _mobi_find_next_button(driver):
-    """Return (btn, is_disabled) or (None, None) using a chain of fallbacks."""
+    """Return (btn, is_disabled, via_name) or (None, None, None) using a chain of fallbacks."""
     selectors = [
         ("CSS_DEEP",
          "body > app-root > app-layouts > main > div > app-manage-select-number > "
@@ -894,7 +933,165 @@ def _mobi_find_next_button(driver):
     return None, None, None
 
 
+def _mobi_submit_search(driver, wait, pattern):
+    """Type pattern into search box and submit. Returns True if results page is ready."""
+    for attempt in range(1, 3):
+        try:
+            search_box, _sel_used = _mobi_find_search_input(wait)
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", search_box)
+            try:
+                search_box.click()
+            except (ElementNotInteractableException, ElementClickInterceptedException):
+                driver.execute_script("arguments[0].click();", search_box)
+            driver.execute_script("arguments[0].value = '';", search_box)
+            try:
+                search_box.clear()
+            except Exception:
+                pass
+            search_box.send_keys(str(pattern))
+            search_box.send_keys(Keys.RETURN)
+            try:
+                WebDriverWait(driver, 6).until(lambda d: (
+                    len(d.find_elements(By.CSS_SELECTOR, MOBI_FIRST_ROW_SELECTOR)) > 0
+                    or len(d.find_elements(By.CSS_SELECTOR, ".ant-empty, .no-data")) > 0
+                ))
+            except TimeoutException:
+                pass
+            return True
+        except InvalidSessionIdException:
+            raise
+        except (TimeoutException, NoSuchElementException,
+                StaleElementReferenceException, ElementNotInteractableException,
+                ElementClickInterceptedException, WebDriverException) as e:
+            err_msg = (str(e).strip().split('\n')[0])[:120] or "(empty)"
+            add_log('mobifone', f"⚠️ Lỗi nhập pattern {pattern} (lần {attempt}, {type(e).__name__}): {err_msg}")
+            if attempt == 1:
+                try:
+                    driver.get(MOBI_URL)
+                    WebDriverWait(driver, 15).until(
+                        lambda d: any(
+                            d.find_elements(By.CSS_SELECTOR, sel)
+                            for sel in MOBI_SEARCH_INPUT_SELECTORS
+                        )
+                    )
+                except WebDriverException:
+                    return False
+    return False
+
+
+def _mobi_extract_page(driver):
+    """Batch-extract all phone-number rows on the current page in a single CDP call."""
+    try:
+        spans = driver.find_elements(By.CSS_SELECTOR, MOBI_ROW_SELECTOR)
+    except WebDriverException:
+        return [], None
+    phones = []
+    first_phone = None
+    for span in spans:
+        try:
+            text = span.text.strip()
+        except StaleElementReferenceException:
+            continue
+        if not text:
+            continue
+        if first_phone is None:
+            first_phone = text
+        phones.append(text)
+    return phones, first_phone
+
+
+def _mobi_crawl_pattern(driver, wait, pattern):
+    """Search one pattern, paginate, return unique phone numbers."""
+    if not _mobi_submit_search(driver, wait, pattern):
+        return []
+
+    if not driver.find_elements(By.CSS_SELECTOR, MOBI_FIRST_ROW_SELECTOR):
+        return []
+
+    found = []
+    seen_local = set()
+    page_number = 1
+    previous_first = None
+    consecutive_same = 0
+
+    while True:
+        if _stop_requested('mobifone'):
+            break
+
+        page_phones, first_this_page = _mobi_extract_page(driver)
+        new_count = 0
+        for ph in page_phones:
+            if ph not in seen_local:
+                seen_local.add(ph)
+                found.append(ph)
+                new_count += 1
+
+        if first_this_page == previous_first:
+            consecutive_same += 1
+            if consecutive_same >= 3:
+                break
+        else:
+            consecutive_same = 0
+        previous_first = first_this_page
+
+        next_btn, is_disabled, _via = _mobi_find_next_button(driver)
+        if next_btn is None or is_disabled:
+            break
+
+        try:
+            driver.execute_script("arguments[0].scrollIntoView(true);", next_btn)
+            prev_text = first_this_page
+            driver.execute_script("arguments[0].click();", next_btn)
+            if prev_text:
+                try:
+                    WebDriverWait(driver, 6).until(lambda d: (
+                        (els := d.find_elements(By.CSS_SELECTOR, MOBI_FIRST_ROW_SELECTOR))
+                        and els[0].text.strip() != prev_text
+                    ))
+                except TimeoutException:
+                    time.sleep(0.4)
+            else:
+                time.sleep(0.4)
+            page_number += 1
+        except StaleElementReferenceException:
+            time.sleep(0.3)
+            continue
+        except Exception as e:
+            add_log('mobifone', f"Lỗi click trang: {str(e)[:50]}")
+            break
+
+    if found:
+        add_log('mobifone', f"  ↳ {pattern}: {len(found)} số / {page_number} trang")
+    return found
+
+
+def _mobi_pattern_worker(pattern):
+    """Pool worker: take a driver, crawl one pattern, release driver."""
+    global mobi_driver_pool
+    if _stop_requested('mobifone'):
+        return []
+    driver = None
+    try:
+        driver = mobi_driver_pool.get_driver() if mobi_driver_pool else _mobi_create_driver()
+        wait = WebDriverWait(driver, 15)
+        return _mobi_crawl_pattern(driver, wait, pattern)
+    except InvalidSessionIdException:
+        add_log('mobifone', f"⚠️ Session hết hạn ở pattern {pattern} – driver sẽ được pool thay thế")
+        _safe_quit(driver)
+        driver = None
+        return []
+    except Exception as e:
+        add_log('mobifone', f"✗ Lỗi pattern {pattern}: {str(e)[:120]}")
+        return []
+    finally:
+        if driver and mobi_driver_pool:
+            mobi_driver_pool.release_driver(driver)
+        else:
+            _safe_quit(driver)
+
+
 def run_crawl_mobifone(patterns):
+    global mobi_driver_pool
     source = 'mobifone'
     state = crawl_states[source]; lock = crawl_locks[source]
     with lock:
@@ -902,193 +1099,62 @@ def run_crawl_mobifone(patterns):
         state['is_running'] = True
         state['total'] = len(patterns)
 
-    add_log(source, f"Bắt đầu crawl {len(patterns)} patterns từ Mobifone")
+    add_log(source, f"🚀 Bắt đầu crawl {len(patterns)} patterns từ Mobifone ({MOBI_MAX_WORKERS} worker song song)")
 
-    driver = None; wait = None
     try:
         get_driver_path()
-        add_log(source, "ChromeDriver sẵn sàng!")
-        all_results = []; seen_global = set(); restart_counter = 0
+        add_log(source, "✅ ChromeDriver sẵn sàng!")
+        mobi_driver_pool = DriverPool(MOBI_POOL_SIZE, _mobi_create_driver, 'mobifone')
+        mobi_driver_pool.initialize()
 
-        for i, pattern in enumerate(patterns):
-            with lock:
-                if state['stop_requested']:
-                    add_log(source, "🛑 Đã dừng theo yêu cầu")
+        all_results = []
+        seen_global = set()
+        completed = 0
+
+        with ThreadPoolExecutor(max_workers=MOBI_MAX_WORKERS) as executor:
+            future_map = {
+                executor.submit(_mobi_pattern_worker, p): p for p in patterns
+            }
+            for future in as_completed(future_map):
+                if _stop_requested(source):
                     break
                 if not is_trial_valid():
-                    state['stop_requested'] = True
+                    with lock:
+                        state['stop_requested'] = True
                     add_log(source, "🛑 Hết thời gian dùng thử (3 phút). Đã ép dừng.")
                     break
-                state['progress'] = i + 1
-                state['current_pattern'] = pattern
-            add_log(source, f"[{i+1}/{len(patterns)}] Xử lý pattern: {pattern}")
 
-            if driver is None or restart_counter % 50 == 0:
-                _safe_quit(driver)
-                driver = _mobi_create_driver()
-                wait = WebDriverWait(driver, 15)
-                driver.get("https://chonso.mobifone.vn/so-dep")
+                pat = future_map[future]
+                completed += 1
                 try:
-                    WebDriverWait(driver, 20).until(
-                        lambda d: any(
-                            d.find_elements(By.CSS_SELECTOR, sel)
-                            for sel in MOBI_SEARCH_INPUT_SELECTORS
-                        )
-                    )
-                except TimeoutException:
-                    add_log(source, "⚠️ Trang Mobifone tải chậm, tiếp tục thử...")
-                add_log(source, "Đã truy cập trang Mobifone")
-            restart_counter += 1
-
-            search_ok = False
-            for attempt in range(1, 3):
-                try:
-                    search_box, sel_used = _mobi_find_search_input(wait)
-                    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", search_box)
-                    time.sleep(0.3)
-                    try:
-                        search_box.click()
-                    except (ElementNotInteractableException, ElementClickInterceptedException):
-                        driver.execute_script("arguments[0].click();", search_box)
-                    search_box.clear()
-                    driver.execute_script("arguments[0].value = '';", search_box)
-                    search_box.send_keys(str(pattern))
-                    time.sleep(0.3)
-                    search_box.send_keys(Keys.RETURN)
-                    # Poll for first result row instead of fixed sleep(3)
-                    try:
-                        WebDriverWait(driver, 6).until(lambda d: (
-                            len(d.find_elements(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span")) > 0
-                            or len(d.find_elements(By.CSS_SELECTOR, ".ant-empty, .no-data")) > 0
-                        ))
-                    except TimeoutException:
-                        pass
-                    add_log(source, f"Đã nhập pattern: {pattern} (selector: {sel_used})")
-                    search_ok = True
-                    break
-                except InvalidSessionIdException:
-                    add_log(source, f"⚠️ Session hết hạn (lần {attempt}) – đang khởi động lại driver")
-                    _safe_quit(driver)
-                    driver = _mobi_create_driver()
-                    wait = WebDriverWait(driver, 15)
-                    restart_counter = 0
-                    try:
-                        driver.get("https://chonso.mobifone.vn/so-dep")
-                        time.sleep(2)
-                    except Exception:
-                        pass
-                    break
-                except (TimeoutException, NoSuchElementException,
-                        StaleElementReferenceException, ElementNotInteractableException,
-                        ElementClickInterceptedException, WebDriverException) as e:
-                    err_msg = (str(e).strip().split('\n')[0])[:120] or "(empty)"
-                    add_log(source, f"Lỗi tìm kiếm (lần {attempt}, {type(e).__name__}): {err_msg}")
-                    if attempt == 1:
-                        try:
-                            driver.get("https://chonso.mobifone.vn/so-dep")
-                            time.sleep(2)
-                        except WebDriverException as nav_err:
-                            add_log(source, f"Không reload được trang: {type(nav_err).__name__}")
-                            break
-            if not search_ok:
-                continue
-
-            numbers_found_current = 0
-            phone_numbers_seen = set()
-            try:
-                has_results = False
-                try:
-                    driver.find_element(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span")
-                    has_results = True
-                except NoSuchElementException:
-                    add_log(source, f"Không tìm thấy kết quả cho {pattern}")
-
-                if has_results:
-                    page_number = 1; previous_first = None; consecutive_same = 0
-                    while True:
-                        if _stop_requested(source):
-                            add_log(source, "🛑 Đã dừng giữa pattern")
-                            break
-                        time.sleep(1)
-                        page_numbers = []; first_this_page = None
-                        for row in range(2, 12):
-                            try:
-                                sel = f"tr:nth-child({row}) > td:nth-child(1) > span"
-                                phone_cell = driver.find_element(By.CSS_SELECTOR, sel)
-                                extracted = phone_cell.text.strip()
-                                if not extracted: continue
-                                if first_this_page is None: first_this_page = extracted
-                                if extracted not in phone_numbers_seen:
-                                    phone_numbers_seen.add(extracted)
-                                    page_numbers.append(extracted)
-                                    if extracted not in seen_global:
-                                        seen_global.add(extracted)
-                                        all_results.append(extracted)
-                            except NoSuchElementException:
-                                break
-                        numbers_found_current += len(page_numbers)
-                        add_log(source, f"Trang {page_number}: {len(page_numbers)} số mới")
-                        if first_this_page == previous_first:
-                            consecutive_same += 1
-                            if consecutive_same >= 3:
-                                add_log(source, "Dừng do trang không đổi")
-                                break
-                        else:
-                            consecutive_same = 0
-                        previous_first = first_this_page
-                        next_btn, is_disabled, via = _mobi_find_next_button(driver)
-                        if next_btn is None:
-                            add_log(source, "Không tìm thấy nút trang tiếp")
-                            break
-                        if is_disabled:
-                            add_log(source, f"Hết trang! {page_number} trang, {numbers_found_current} số")
-                            break
-                        try:
-                            driver.execute_script("arguments[0].scrollIntoView(true);", next_btn)
-                            # Capture current first row to detect page change
-                            try:
-                                prev_first_el = driver.find_element(
-                                    By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span"
-                                )
-                                prev_text = prev_first_el.text.strip()
-                            except Exception:
-                                prev_text = None
-                            driver.execute_script("arguments[0].click();", next_btn)
-                            if prev_text:
-                                try:
-                                    WebDriverWait(driver, 6).until(lambda d: (
-                                        (els := d.find_elements(By.CSS_SELECTOR, "tr:nth-child(2) > td:nth-child(1) > span"))
-                                        and els[0].text.strip() != prev_text
-                                    ))
-                                except TimeoutException:
-                                    time.sleep(1)
-                            else:
-                                time.sleep(1.5)
-                            page_number += 1
-                        except StaleElementReferenceException:
-                            time.sleep(2)
-                            continue
-                        except Exception as e:
-                            add_log(source, f"Lỗi click trang: {str(e)[:50]}")
-                            break
-                    if numbers_found_current > 0:
-                        add_log(source, f"Pattern {pattern}: {numbers_found_current} số ({page_number} trang)")
-            except Exception as e:
-                add_log(source, f"Lỗi xử lý kết quả: {str(e)[:100]}")
-
-            with lock:
-                state['found_count'] = len(all_results)
+                    found = future.result()
+                    new_count = 0
+                    for ph in found:
+                        if ph not in seen_global:
+                            seen_global.add(ph)
+                            all_results.append(ph)
+                            new_count += 1
+                    with lock:
+                        state['progress'] = completed
+                        state['found_count'] = len(all_results)
+                        state['current_pattern'] = pat
+                    add_log(source, f"[{completed}/{len(patterns)}] ✓ {pat}: +{new_count} số")
+                except Exception as e:
+                    add_log(source, f"✗ Lỗi pattern {pat}: {str(e)[:120]}")
 
         if all_results:
             out = os.path.join(RESULTS_DIR, RESULT_FILES[source])
             pd.DataFrame({'Số điện thoại': all_results}).to_csv(out, index=False)
-            add_log(source, f"Đã lưu {len(all_results)} số!")
-        add_log(source, f"HOÀN THÀNH! Tổng: {len(all_results)}")
+            add_log(source, f"💾 Đã lưu {len(all_results)} số!")
+        add_log(source, f"🎉 HOÀN THÀNH! Tổng: {len(all_results)}")
     except Exception as e:
         with lock: state['error'] = str(e)
-        add_log(source, f"LỖI: {str(e)}")
+        add_log(source, f"❌ LỖI: {str(e)}")
     finally:
-        _safe_quit(driver)
+        if mobi_driver_pool:
+            add_log(source, "🔧 Đang đóng Driver Pool...")
+            mobi_driver_pool.shutdown()
+            mobi_driver_pool = None
         with lock: state['is_running'] = False
 
 
