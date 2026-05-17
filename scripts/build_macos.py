@@ -103,6 +103,21 @@ def build():
     clean_version = get_version()
     patch_info_plist(dist_app, clean_version)
 
+    # 3.1 Xóa toàn bộ xattr trong .app (đảm bảo không kế thừa quarantine
+    # từ runner CI) — bước này có thể không cần thiết nhưng làm sạch cho chắc.
+    subprocess.run(["xattr", "-cr", dist_app], check=False)
+
+    # 3.2 Ad-hoc codesign .app để Apple Silicon (M1/M2/M3) chấp nhận chạy.
+    # Lưu ý: ad-hoc sign KHÔNG bypass được Gatekeeper khi file có xattr
+    # quarantine — user vẫn phải right-click → Open hoặc xattr -cr
+    # /Applications/TimSoDienThoai.app sau khi cài. Đây chỉ là điều kiện
+    # cần để app chạy được trên ARM Mac.
+    subprocess.run(
+        ["codesign", "--force", "--deep", "--sign", "-", dist_app],
+        check=False,
+    )
+    print("📌 Đã ad-hoc codesign .app")
+
     # 4. Create DMG (nếu có create-dmg)
     version = os.environ.get("APP_VERSION", "")
     if version:

@@ -173,15 +173,23 @@ jobs:
           name: "Tìm Số Điện Thoại ${{ github.ref_name }}"
           body: |
             ## 📱 Tìm Số Điện Thoại - ${{ github.ref_name }}
-            
+
             ### 📥 Tải về:
             - **Windows**: `Setup_TimSoDienThoai_Windows_${{ github.ref_name }}.exe` – File cài đặt 1 click
             - **macOS**: `Setup_TimSoDienThoai_macOS_${{ github.ref_name }}.dmg` – Kéo vào Applications
-            
+
             ### 📋 Yêu cầu hệ thống:
             - **Windows**: Windows 10/11 (64-bit), Microsoft Edge WebView2
             - **macOS**: macOS 12+ (Monterey trở lên)
             - Chrome/Chromium browser (cho chức năng crawl)
+
+            ### ⚠️ macOS: nếu báo "TimSoDienThoai bị hỏng và không thể mở được"
+            Đây là cảnh báo sai của Gatekeeper vì app chưa notarize (không phải app hỏng).
+            Mở **Terminal** và chạy lệnh sau (rồi mở lại app):
+            ```bash
+            sudo xattr -cr /Applications/TimSoDienThoai.app
+            ```
+            Hoặc: chuột phải vào app → **Open** → bấm **Open** trong hộp thoại cảnh báo.
           files: |
             artifacts/TimSoDienThoai-Windows-Setup/Setup_TimSoDienThoai_Windows_${{ github.ref_name }}.exe
             artifacts/TimSoDienThoai-macOS/Setup_TimSoDienThoai_macOS_${{ github.ref_name }}.dmg
