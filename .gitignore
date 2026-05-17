@@ -44,3 +44,4 @@ uploads/
 .idea/
 *.swp
 *.swo
+.claude/

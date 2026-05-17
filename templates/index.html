@@ -957,6 +957,66 @@
         }
         .trial-watermark.expired svg,
         .trial-watermark.expired .countdown { color: #fecaca; }
+
+        /* ── Update dialog ─────────────────────────────────── */
+        #update-overlay {
+            position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
+            display: none; align-items: center; justify-content: center;
+            z-index: 10000; backdrop-filter: blur(4px);
+        }
+        #update-overlay.show { display: flex; }
+        .update-card {
+            width: min(560px, 92vw); background: #ffffff; border-radius: 14px;
+            box-shadow: 0 24px 60px rgba(2, 6, 23, 0.25);
+            overflow: hidden; font-family: inherit;
+        }
+        .update-header {
+            padding: 18px 22px; display: flex; align-items: center; gap: 10px;
+            border-bottom: 1px solid #e2e8f0; background: #f8fafc;
+        }
+        .update-header .dot { width: 10px; height: 10px; border-radius: 50%; background: #6366f1; }
+        .update-title { font-weight: 700; font-size: 1.05rem; color: #0f172a; }
+        .update-body { padding: 22px; color: #1e293b; }
+        .update-versions { font-size: 0.95rem; margin-bottom: 12px; }
+        .update-versions b { color: #0f172a; }
+        .update-versions .new { color: #16a34a; font-weight: 700; }
+        .update-notes-label { font-size: 0.9rem; color: #475569; margin: 10px 0 6px; }
+        .update-notes {
+            max-height: 180px; overflow-y: auto; background: #f1f5f9;
+            border-radius: 8px; padding: 10px 12px; font-size: 0.88rem;
+            color: #334155; white-space: pre-wrap; line-height: 1.5;
+        }
+        .update-progress {
+            display: none; margin-top: 16px;
+        }
+        .update-progress.show { display: block; }
+        .update-progress-bar {
+            height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden;
+        }
+        .update-progress-fill {
+            height: 100%; width: 0%; background: linear-gradient(90deg, #6366f1, #8b5cf6);
+            transition: width 0.25s ease;
+        }
+        .update-progress-text {
+            margin-top: 6px; font-size: 0.85rem; color: #475569;
+            display: flex; justify-content: space-between;
+        }
+        .update-actions {
+            padding: 14px 22px; display: flex; justify-content: flex-end; gap: 10px;
+            background: #f8fafc; border-top: 1px solid #e2e8f0;
+        }
+        .update-btn {
+            border: none; border-radius: 8px; padding: 9px 18px;
+            font-weight: 600; cursor: pointer; font-size: 0.92rem;
+            transition: transform 0.1s ease, box-shadow 0.15s ease;
+        }
+        .update-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .update-btn-close { background: #e2e8f0; color: #1e293b; }
+        .update-btn-close:hover:not(:disabled) { background: #cbd5e1; }
+        .update-btn-primary {
+            background: #0f172a; color: #fff;
+        }
+        .update-btn-primary:hover:not(:disabled) { box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25); transform: translateY(-1px); }
     </style>
 </head>
 
@@ -1285,6 +1345,37 @@
         <span>Dùng thử: <span class="countdown" id="trial-countdown">03:00</span></span>
     </div>
 
+    <!-- Update dialog -->
+    <div id="update-overlay" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <div class="update-card">
+            <div class="update-header">
+                <span class="dot"></span>
+                <span class="update-title" id="update-title">Đã có phiên bản mới</span>
+            </div>
+            <div class="update-body">
+                <div class="update-versions">
+                    Phiên bản hiện tại: <b id="update-current">—</b>
+                    &nbsp;·&nbsp;
+                    Phiên bản mới: <span class="new" id="update-latest">—</span>
+                </div>
+                <div class="update-notes-label">Nội dung cập nhật:</div>
+                <div class="update-notes" id="update-notes">—</div>
+
+                <div class="update-progress" id="update-progress">
+                    <div class="update-progress-bar"><div class="update-progress-fill" id="update-progress-fill"></div></div>
+                    <div class="update-progress-text">
+                        <span id="update-progress-label">Đang tải…</span>
+                        <span id="update-progress-percent">0%</span>
+                    </div>
+                </div>
+            </div>
+            <div class="update-actions">
+                <button class="update-btn update-btn-close" id="update-btn-close" onclick="closeUpdateDialog()">Để sau</button>
+                <button class="update-btn update-btn-primary" id="update-btn-primary" onclick="startUpdate()">Tải về và cài đặt</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
@@ -1485,7 +1576,124 @@
         // Add checkLicense to onload
         document.addEventListener("DOMContentLoaded", () => {
             checkLicense();
+            // Chậm 1s để không cản trở UI khởi động
+            setTimeout(checkForUpdate, 1000);
         });
+
+        // ============== UPDATE CHECKER ==============
+        let _updateInfo = null;
+        let _updatePollTimer = null;
+
+        async function checkForUpdate() {
+            try {
+                const res = await fetch('/api/update/check');
+                if (!res.ok) return;
+                const info = await res.json();
+                if (!info || !info.available) return;
+                _updateInfo = info;
+                showUpdateDialog(info);
+            } catch (e) {
+                console.warn('checkForUpdate failed', e);
+            }
+        }
+
+        function showUpdateDialog(info) {
+            document.getElementById('update-current').textContent = info.current || '—';
+            document.getElementById('update-latest').textContent = info.latest || '—';
+            document.getElementById('update-notes').textContent = (info.notes || '').trim() || 'Không có ghi chú phát hành.';
+            document.getElementById('update-overlay').classList.add('show');
+            document.getElementById('update-progress').classList.remove('show');
+            document.getElementById('update-btn-primary').disabled = false;
+            document.getElementById('update-btn-primary').textContent = 'Tải về và cài đặt';
+        }
+
+        function closeUpdateDialog() {
+            // Không cho đóng khi đang tải để tránh user tưởng đã hủy
+            const btn = document.getElementById('update-btn-primary');
+            if (btn.disabled && btn.textContent.includes('Đang')) return;
+            document.getElementById('update-overlay').classList.remove('show');
+            if (_updatePollTimer) { clearInterval(_updatePollTimer); _updatePollTimer = null; }
+        }
+
+        async function startUpdate() {
+            if (!_updateInfo || !_updateInfo.asset_url) {
+                showToast('Không tìm thấy file cài đặt cho hệ điều hành này.', 'error');
+                return;
+            }
+            const btn = document.getElementById('update-btn-primary');
+            btn.disabled = true;
+            btn.textContent = 'Đang tải…';
+            document.getElementById('update-progress').classList.add('show');
+
+            try {
+                const res = await fetch('/api/update/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        asset_url: _updateInfo.asset_url,
+                        asset_name: _updateInfo.asset_name,
+                    }),
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                    showToast(json.error || 'Không thể bắt đầu tải.', 'error');
+                    btn.disabled = false;
+                    btn.textContent = 'Thử lại';
+                    return;
+                }
+            } catch (e) {
+                showToast('Lỗi kết nối khi bắt đầu tải.', 'error');
+                btn.disabled = false;
+                btn.textContent = 'Thử lại';
+                return;
+            }
+
+            // Poll progress
+            if (_updatePollTimer) clearInterval(_updatePollTimer);
+            _updatePollTimer = setInterval(pollUpdateProgress, 500);
+        }
+
+        async function pollUpdateProgress() {
+            try {
+                const res = await fetch('/api/update/progress');
+                if (!res.ok) return;
+                const p = await res.json();
+                const fill = document.getElementById('update-progress-fill');
+                const label = document.getElementById('update-progress-label');
+                const pct = document.getElementById('update-progress-percent');
+                const btn = document.getElementById('update-btn-primary');
+
+                if (p.status === 'downloading') {
+                    fill.style.width = (p.percent || 0) + '%';
+                    pct.textContent = (p.percent || 0) + '%';
+                    label.textContent = p.message || 'Đang tải…';
+                } else if (p.status === 'installing') {
+                    fill.style.width = '100%';
+                    pct.textContent = '100%';
+                    label.textContent = p.message || 'Đang mở installer…';
+                } else if (p.status === 'done') {
+                    clearInterval(_updatePollTimer); _updatePollTimer = null;
+                    fill.style.width = '100%';
+                    pct.textContent = '100%';
+                    label.textContent = p.message || 'Đã mở installer.';
+                    btn.textContent = 'Thoát để cài đặt';
+                    btn.disabled = false;
+                    btn.onclick = quitForUpdate;
+                } else if (p.status === 'error') {
+                    clearInterval(_updatePollTimer); _updatePollTimer = null;
+                    label.textContent = p.message || 'Có lỗi xảy ra.';
+                    btn.disabled = false;
+                    btn.textContent = 'Thử lại';
+                    showToast(p.message || 'Lỗi cập nhật', 'error');
+                }
+            } catch (e) { /* ignore transient errors */ }
+        }
+
+        async function quitForUpdate() {
+            try {
+                await fetch('/api/update/quit', { method: 'POST' });
+            } catch (e) { /* app sẽ thoát ngay nên lỗi này bỏ qua */ }
+        }
 
         // ============== UTILITY FUNCTIONS ==============
 

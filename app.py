@@ -40,6 +40,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait as futures_wait, ALL_COMPLETED
 import webview
 import socket
+import updater
+from version import __version__ as APP_VERSION
 
 # Pick fastest available BeautifulSoup parser
 try:
@@ -1917,6 +1919,54 @@ def license_deactivate():
     else:
         return jsonify({"success": False, "error": res.get("error", "Không thể hủy kích hoạt lúc này. Vui lòng thử lại sau.")})
 
+
+
+@app.route('/api/update/check')
+def api_update_check():
+    info = updater.check_for_update()
+    info['current'] = APP_VERSION
+    return jsonify(info)
+
+
+@app.route('/api/update/start', methods=['POST'])
+def api_update_start():
+    data = request.json or {}
+    asset_url = (data.get('asset_url') or '').strip()
+    asset_name = (data.get('asset_name') or '').strip()
+    if not asset_url:
+        # Nếu client không gửi → tự check lại
+        info = updater.check_for_update()
+        asset_url = info.get('asset_url') or ''
+        asset_name = info.get('asset_name') or ''
+    if not asset_url:
+        return jsonify({'success': False, 'error': 'Không tìm thấy file cài đặt phù hợp cho hệ điều hành này.'}), 400
+    res = updater.start_update(asset_url, asset_name)
+    if not res.get('started'):
+        return jsonify({'success': False, 'error': 'Tiến trình tải đang chạy.'}), 409
+    return jsonify({'success': True})
+
+
+@app.route('/api/update/progress')
+def api_update_progress():
+    return jsonify(updater.get_progress())
+
+
+@app.route('/api/update/quit', methods=['POST'])
+def api_update_quit():
+    """Đóng app để installer có thể ghi đè file đang chạy (Windows)."""
+    def _shutdown():
+        time.sleep(0.4)
+        try:
+            for w in (webview.windows or []):
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Thread(target=_shutdown, daemon=True).start()
+    return jsonify({'success': True})
 
 
 @app.route('/api/license/activate', methods=['POST'])
