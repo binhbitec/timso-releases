@@ -6,8 +6,8 @@
 #define MyAppName "Tìm Số Điện Thoại"
 #define MyAppNameEn "TimSoDienThoai"
 #ifdef APP_VERSION
-  ; APP_VERSION truyền từ CLI (vd: v1.1.6). Bỏ tiền tố 'v' cho hợp lệ trong Add/Remove Programs.
-  #define MyAppVersion StringChange("{#APP_VERSION}", "v", "")
+  ; APP_VERSION truyền từ CLI (vd: 1.1.6 — workflow đã strip 'v').
+  #define MyAppVersion APP_VERSION
 #else
   #define MyAppVersion "0.0.0"
 #endif
@@ -34,7 +34,7 @@ DisableProgramGroupPage=yes
 ; Output
 OutputDir=..\dist
 #ifdef APP_VERSION
-OutputBaseFilename=Setup_TimSoDienThoai_Windows_{#APP_VERSION}
+OutputBaseFilename=Setup_TimSoDienThoai_Windows_v{#APP_VERSION}
 #else
 OutputBaseFilename=Setup_TimSoDienThoai_Windows
 #endif

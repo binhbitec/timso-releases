@@ -34,11 +34,14 @@ jobs:
         run: |
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VERSION="${{ github.ref_name }}"
+            VERSION_CLEAN="${VERSION#v}"
           else
             VERSION=""
+            VERSION_CLEAN=""
           fi
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "📌 Version: $VERSION"
+          echo "version_clean=$VERSION_CLEAN" >> $GITHUB_OUTPUT
+          echo "📌 Version: $VERSION (clean: $VERSION_CLEAN)"
 
       - name: 🐍 Set up Python 3.10
         uses: actions/setup-python@v5
@@ -69,7 +72,7 @@ jobs:
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.4
         with:
           path: scripts/installer.iss
-          options: /O+ /DAPP_VERSION=${{ steps.version.outputs.version }}
+          options: /O+ /DAPP_VERSION=${{ steps.version.outputs.version_clean }}
 
       - name: 📤 Upload Windows Setup.exe
         uses: actions/upload-artifact@v4
