@@ -15,6 +15,7 @@ dist/
 build/
 *.spec
 *.pkg
+version_info.txt
 
 # Jupyter
 .ipynb_checkpoints/

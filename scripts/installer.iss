@@ -5,7 +5,12 @@
 
 #define MyAppName "Tìm Số Điện Thoại"
 #define MyAppNameEn "TimSoDienThoai"
-#define MyAppVersion "1.0.1"
+#ifdef APP_VERSION
+  ; APP_VERSION truyền từ CLI (vd: v1.1.6). Bỏ tiền tố 'v' cho hợp lệ trong Add/Remove Programs.
+  #define MyAppVersion StringChange("{#APP_VERSION}", "v", "")
+#else
+  #define MyAppVersion "0.0.0"
+#endif
 #define MyAppPublisher "BinhBiTec"
 #define MyAppURL "https://github.com/binhbitec/timso_v1.01"
 #define MyAppExeName "TimSoDienThoai.exe"

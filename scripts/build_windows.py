@@ -7,6 +7,7 @@ Run this on a Windows machine or via GitHub Actions.
 """
 
 import os
+import re
 import sys
 import subprocess
 import shutil
@@ -57,10 +58,15 @@ def clean_build():
             os.remove(f)
 
 
+def get_version() -> str:
+    """Lấy version sạch từ env APP_VERSION (bỏ tiền tố 'v'). Fallback: 0.0.0."""
+    raw = os.environ.get("APP_VERSION", "").strip()
+    return raw.lstrip("vV") if raw else "0.0.0"
+
+
 def write_version_file():
     """Ghi APP_VERSION từ env (vd: v0.1.5) vào version.py để nhúng vào app."""
-    raw = os.environ.get("APP_VERSION", "").strip()
-    clean = raw.lstrip("vV") if raw else "0.0.0"
+    clean = get_version()
     version_path = os.path.join(PROJECT_DIR, "version.py")
     with open(version_path, "w", encoding="utf-8") as f:
         f.write("# -*- coding: utf-8 -*-\n")
@@ -69,15 +75,66 @@ def write_version_file():
     print(f"📌 Đã ghi version.py: __version__ = \"{clean}\"")
 
 
+def write_win_version_resource() -> str:
+    """Tạo file version_info.txt theo định dạng PyInstaller dùng cho cờ
+    --version-file, để Properties → Details của .exe hiển thị version."""
+    version = get_version()
+    parts = version.split(".")
+    while len(parts) < 4:
+        parts.append("0")
+    nums = []
+    for p in parts[:4]:
+        try:
+            nums.append(int(re.findall(r"\d+", p)[0]))
+        except (IndexError, ValueError):
+            nums.append(0)
+    filevers = tuple(nums)
+
+    content = f"""# UTF-8
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={filevers},
+    prodvers={filevers},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        u'040904B0',
+        [StringStruct(u'CompanyName', u'BinhBiTec'),
+         StringStruct(u'FileDescription', u'Tìm Số Điện Thoại'),
+         StringStruct(u'FileVersion', u'{version}'),
+         StringStruct(u'InternalName', u'TimSoDienThoai'),
+         StringStruct(u'OriginalFilename', u'TimSoDienThoai.exe'),
+         StringStruct(u'ProductName', u'Tìm Số Điện Thoại'),
+         StringStruct(u'ProductVersion', u'{version}')])
+    ]),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)
+"""
+    path = os.path.join(PROJECT_DIR, "version_info.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    print(f"📌 Đã tạo version_info.txt cho .exe: {version}")
+    return path
+
+
 def build():
     """Build the Windows application"""
     print("\n" + "="*60)
     print("🖥️  PHONE CRAWLER - Build Windows Application (.exe)")
     print("="*60)
 
-    # Step 0: Ghi version vào version.py
-    print("\n📦 Bước 0: Ghi version.py...")
+    # Step 0: Ghi version vào version.py + version_info.txt cho .exe
+    print("\n📦 Bước 0: Ghi version.py + version_info.txt...")
     write_version_file()
+    version_info_path = write_win_version_resource()
 
     # Step 1: Clean
     print("\n📦 Bước 1: Dọn dẹp build cũ...")
@@ -104,6 +161,9 @@ def build():
 
         # Icon
         "--icon", ICON_FILE,
+
+        # Embed version info into .exe (Properties → Details)
+        "--version-file", version_info_path,
 
         # Hidden imports - Flask & web
         "--hidden-import", "flask",
