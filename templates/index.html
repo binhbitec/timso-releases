@@ -252,7 +252,7 @@
             line-height: 1;
             transition: all 0.2s;
         }
-        
+
         .pattern-remove:hover {
             color: #fff;
             background: #EF4444;
@@ -261,7 +261,32 @@
         .patterns-count {
             font-size: 0.75rem;
             color: var(--text-dim);
+        }
+
+        .patterns-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
             margin-bottom: 6px;
+        }
+
+        .clear-all-btn {
+            padding: 3px 9px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: #FFFFFF;
+            color: var(--text-dim);
+            font-size: 0.72rem;
+            cursor: pointer;
+            transition: all 0.15s;
+            line-height: 1.4;
+        }
+
+        .clear-all-btn:hover {
+            border-color: #DC2626;
+            color: #DC2626;
+            background: rgba(220, 38, 38, 0.06);
         }
 
         /* Buttons */
@@ -520,6 +545,41 @@
             border-color: var(--primary);
             background: var(--primary);
             color: #fff;
+        }
+
+        /* Preset Chips (one-shot loaders, no .active state) */
+        .preset-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 10px;
+            align-items: center;
+        }
+
+        .preset-row-label {
+            font-size: 0.72rem;
+            color: var(--text-dim);
+            margin-right: 2px;
+        }
+
+        .preset-chip {
+            padding: 4px 10px;
+            border: 1px dashed var(--border);
+            border-radius: 14px;
+            background: rgba(99, 102, 241, 0.04);
+            color: var(--text-dim);
+            cursor: pointer;
+            font-size: 0.75rem;
+            font-weight: 500;
+            transition: all 0.15s;
+            line-height: 1.4;
+        }
+
+        .preset-chip:hover {
+            border-style: solid;
+            border-color: var(--primary);
+            background: rgba(99, 102, 241, 0.1);
+            color: #4338CA;
         }
 
         .hint {
@@ -848,6 +908,8 @@
         .tab-btn:focus-visible,
         .btn:focus-visible,
         .prefix-btn:focus-visible,
+        .preset-chip:focus-visible,
+        .clear-all-btn:focus-visible,
         .upload-zone:focus-visible {
             outline: 2px solid var(--primary);
             outline-offset: 2px;
@@ -856,7 +918,10 @@
         /* License Overlay */
         #license-overlay {
             position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
             background: rgba(15, 23, 42, 0.95);
             z-index: 10000;
             display: flex;
@@ -864,6 +929,7 @@
             justify-content: center;
             backdrop-filter: blur(8px);
         }
+
         .license-card {
             background: #fff;
             padding: 32px;
@@ -873,64 +939,165 @@
             box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
             text-align: center;
         }
+
         .license-title {
-            font-size: 1.5rem; font-weight: 700; color: #1e1b4b; margin-bottom: 8px;
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #1e1b4b;
+            margin-bottom: 8px;
         }
+
         .license-desc {
-            color: #64748b; font-size: 0.95rem; margin-bottom: 24px;
+            color: #64748b;
+            font-size: 0.95rem;
+            margin-bottom: 24px;
         }
+
         .license-input-group {
-            margin-bottom: 16px; text-align: left;
+            margin-bottom: 16px;
+            text-align: left;
         }
+
         .license-label {
-            display: block; font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 6px;
+            display: block;
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #475569;
+            margin-bottom: 6px;
         }
+
         .license-input {
-            width: 100%; padding: 12px 16px; border: 2px solid #e2e8f0; border-radius: 10px;
-            font-size: 1rem; font-family: 'SF Mono', monospace; text-align: center; letter-spacing: 2px;
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            font-size: 1rem;
+            font-family: 'SF Mono', monospace;
+            text-align: center;
+            letter-spacing: 2px;
             transition: all 0.2s;
         }
+
         .license-input:focus {
-            border-color: #6366f1; outline: none; box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
+            border-color: #6366f1;
+            outline: none;
+            box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.1);
         }
+
         .license-machine-id {
-            font-family: 'SF Mono', monospace; background: #f1f5f9; padding: 10px; border-radius: 8px;
-            font-size: 0.85rem; color: #334155; margin-bottom: 20px; word-break: break-all;
-            user-select: all; text-align: center; cursor: pointer;
+            font-family: 'SF Mono', monospace;
+            background: #f1f5f9;
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            color: #334155;
+            margin-bottom: 20px;
+            word-break: break-all;
+            user-select: all;
+            text-align: center;
+            cursor: pointer;
         }
+
         .license-error {
-            color: #ef4444; font-size: 0.85rem; margin-top: 8px; min-height: 20px; font-weight: 500;
+            color: #ef4444;
+            font-size: 0.85rem;
+            margin-top: 8px;
+            min-height: 20px;
+            font-weight: 500;
         }
+
         .btn-license {
-            background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; border: none;
-            padding: 14px 24px; border-radius: 10px; font-weight: 600; font-size: 1rem; width: 100%;
-            cursor: pointer; transition: all 0.2s;
-        }
-        .btn-license:hover { box-shadow: 0 8px 20px rgba(99, 102, 241, 0.3); transform: translateY(-1px); }
-        .btn-license:disabled { opacity: 0.7; cursor: not-allowed; }
-        .license-close-btn {
-            position: absolute; top: 12px; right: 12px; width: 32px; height: 32px;
-            border-radius: 50%; border: none; background: #f1f5f9; color: #64748b;
-            font-size: 1.2rem; cursor: pointer; display: flex; align-items: center; justify-content: center;
+            background: linear-gradient(135deg, #4f46e5, #7c3aed);
+            color: white;
+            border: none;
+            padding: 14px 24px;
+            border-radius: 10px;
+            font-weight: 600;
+            font-size: 1rem;
+            width: 100%;
+            cursor: pointer;
             transition: all 0.2s;
         }
-        .license-close-btn:hover { background: #e2e8f0; color: #1e1b4b; }
-        .license-card { position: relative; }
+
+        .btn-license:hover {
+            box-shadow: 0 8px 20px rgba(99, 102, 241, 0.3);
+            transform: translateY(-1px);
+        }
+
+        .btn-license:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+        }
+
+        .license-close-btn {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            border: none;
+            background: #f1f5f9;
+            color: #64748b;
+            font-size: 1.2rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+
+        .license-close-btn:hover {
+            background: #e2e8f0;
+            color: #1e1b4b;
+        }
+
+        .license-card {
+            position: relative;
+        }
+
         .license-badge {
-            position: absolute; top: 16px; right: 16px; padding: 6px 12px; border-radius: 20px;
-            font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
-            cursor: pointer; transition: all 0.2s;
-            background: rgba(99, 102, 241, 0.1); color: #4f46e5; border: 1px solid rgba(99, 102, 241, 0.25);
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            background: rgba(99, 102, 241, 0.1);
+            color: #4f46e5;
+            border: 1px solid rgba(99, 102, 241, 0.25);
         }
-        .license-badge:hover { background: rgba(99, 102, 241, 0.2); }
+
+        .license-badge:hover {
+            background: rgba(99, 102, 241, 0.2);
+        }
+
         .license-badge.valid {
-            background: rgba(16, 185, 129, 0.1); color: #059669; border-color: rgba(16, 185, 129, 0.2);
+            background: rgba(16, 185, 129, 0.1);
+            color: #059669;
+            border-color: rgba(16, 185, 129, 0.2);
         }
-        .license-badge.valid:hover { background: rgba(16, 185, 129, 0.2); }
+
+        .license-badge.valid:hover {
+            background: rgba(16, 185, 129, 0.2);
+        }
+
         .license-badge.expired {
-            background: rgba(239, 68, 68, 0.1); color: #dc2626; border-color: rgba(239, 68, 68, 0.25);
+            background: rgba(239, 68, 68, 0.1);
+            color: #dc2626;
+            border-color: rgba(239, 68, 68, 0.25);
         }
-        .license-badge.expired:hover { background: rgba(239, 68, 68, 0.2); }
+
+        .license-badge.expired:hover {
+            background: rgba(239, 68, 68, 0.2);
+        }
+
         .trial-watermark {
             position: fixed;
             bottom: 20px;
@@ -949,74 +1116,184 @@
             backdrop-filter: blur(4px);
             border: 1px solid rgba(255, 255, 255, 0.1);
         }
-        .trial-watermark svg { color: #facc15; }
-        .trial-watermark .countdown { font-family: 'SF Mono', monospace; font-size: 1rem; color: #facc15; }
+
+        .trial-watermark svg {
+            color: #facc15;
+        }
+
+        .trial-watermark .countdown {
+            font-family: 'SF Mono', monospace;
+            font-size: 1rem;
+            color: #facc15;
+        }
+
         .trial-watermark.expired {
             background: rgba(127, 29, 29, 0.92);
             border-color: rgba(239, 68, 68, 0.4);
         }
+
         .trial-watermark.expired svg,
-        .trial-watermark.expired .countdown { color: #fecaca; }
+        .trial-watermark.expired .countdown {
+            color: #fecaca;
+        }
 
         /* ── Update dialog ─────────────────────────────────── */
         #update-overlay {
-            position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
-            display: none; align-items: center; justify-content: center;
-            z-index: 10000; backdrop-filter: blur(4px);
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.55);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10000;
+            backdrop-filter: blur(4px);
         }
-        #update-overlay.show { display: flex; }
+
+        #update-overlay.show {
+            display: flex;
+        }
+
         .update-card {
-            width: min(560px, 92vw); background: #ffffff; border-radius: 14px;
+            width: min(560px, 92vw);
+            background: #ffffff;
+            border-radius: 14px;
             box-shadow: 0 24px 60px rgba(2, 6, 23, 0.25);
-            overflow: hidden; font-family: inherit;
+            overflow: hidden;
+            font-family: inherit;
         }
+
         .update-header {
-            padding: 18px 22px; display: flex; align-items: center; gap: 10px;
-            border-bottom: 1px solid #e2e8f0; background: #f8fafc;
+            padding: 18px 22px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border-bottom: 1px solid #e2e8f0;
+            background: #f8fafc;
         }
-        .update-header .dot { width: 10px; height: 10px; border-radius: 50%; background: #6366f1; }
-        .update-title { font-weight: 700; font-size: 1.05rem; color: #0f172a; }
-        .update-body { padding: 22px; color: #1e293b; }
-        .update-versions { font-size: 0.95rem; margin-bottom: 12px; }
-        .update-versions b { color: #0f172a; }
-        .update-versions .new { color: #16a34a; font-weight: 700; }
-        .update-notes-label { font-size: 0.9rem; color: #475569; margin: 10px 0 6px; }
+
+        .update-header .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #6366f1;
+        }
+
+        .update-title {
+            font-weight: 700;
+            font-size: 1.05rem;
+            color: #0f172a;
+        }
+
+        .update-body {
+            padding: 22px;
+            color: #1e293b;
+        }
+
+        .update-versions {
+            font-size: 0.95rem;
+            margin-bottom: 12px;
+        }
+
+        .update-versions b {
+            color: #0f172a;
+        }
+
+        .update-versions .new {
+            color: #16a34a;
+            font-weight: 700;
+        }
+
+        .update-notes-label {
+            font-size: 0.9rem;
+            color: #475569;
+            margin: 10px 0 6px;
+        }
+
         .update-notes {
-            max-height: 180px; overflow-y: auto; background: #f1f5f9;
-            border-radius: 8px; padding: 10px 12px; font-size: 0.88rem;
-            color: #334155; white-space: pre-wrap; line-height: 1.5;
+            max-height: 180px;
+            overflow-y: auto;
+            background: #f1f5f9;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 0.88rem;
+            color: #334155;
+            white-space: pre-wrap;
+            line-height: 1.5;
         }
+
         .update-progress {
-            display: none; margin-top: 16px;
+            display: none;
+            margin-top: 16px;
         }
-        .update-progress.show { display: block; }
+
+        .update-progress.show {
+            display: block;
+        }
+
         .update-progress-bar {
-            height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden;
+            height: 8px;
+            background: #e2e8f0;
+            border-radius: 99px;
+            overflow: hidden;
         }
+
         .update-progress-fill {
-            height: 100%; width: 0%; background: linear-gradient(90deg, #6366f1, #8b5cf6);
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #6366f1, #8b5cf6);
             transition: width 0.25s ease;
         }
+
         .update-progress-text {
-            margin-top: 6px; font-size: 0.85rem; color: #475569;
-            display: flex; justify-content: space-between;
+            margin-top: 6px;
+            font-size: 0.85rem;
+            color: #475569;
+            display: flex;
+            justify-content: space-between;
         }
+
         .update-actions {
-            padding: 14px 22px; display: flex; justify-content: flex-end; gap: 10px;
-            background: #f8fafc; border-top: 1px solid #e2e8f0;
+            padding: 14px 22px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            background: #f8fafc;
+            border-top: 1px solid #e2e8f0;
         }
+
         .update-btn {
-            border: none; border-radius: 8px; padding: 9px 18px;
-            font-weight: 600; cursor: pointer; font-size: 0.92rem;
+            border: none;
+            border-radius: 8px;
+            padding: 9px 18px;
+            font-weight: 600;
+            cursor: pointer;
+            font-size: 0.92rem;
             transition: transform 0.1s ease, box-shadow 0.15s ease;
         }
-        .update-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-        .update-btn-close { background: #e2e8f0; color: #1e293b; }
-        .update-btn-close:hover:not(:disabled) { background: #cbd5e1; }
-        .update-btn-primary {
-            background: #0f172a; color: #fff;
+
+        .update-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
         }
-        .update-btn-primary:hover:not(:disabled) { box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25); transform: translateY(-1px); }
+
+        .update-btn-close {
+            background: #e2e8f0;
+            color: #1e293b;
+        }
+
+        .update-btn-close:hover:not(:disabled) {
+            background: #cbd5e1;
+        }
+
+        .update-btn-primary {
+            background: #0f172a;
+            color: #fff;
+        }
+
+        .update-btn-primary:hover:not(:disabled) {
+            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
+            transform: translateY(-1px);
+        }
     </style>
 </head>
 
@@ -1058,6 +1335,12 @@
                         </div>
                     </div>
 
+                    <div class="preset-row" id="patternPresetRow" aria-label="Tổ hợp số mẫu có sẵn">
+                        <span class="preset-row-label">⚡ Mẫu đuôi số:</span>
+                        <button type="button" class="preset-chip" data-preset="patterns-1">📥 *XX (29)</button>
+                        <button type="button" class="preset-chip" data-preset="patterns-2">📥 *XXXX (124)</button>
+                    </div>
+
                     <div class="input-row">
                         <input type="text" id="manualPatternInput" class="input-field"
                             placeholder="Nhập tổ hợp số: *31, *68, 888...">
@@ -1065,12 +1348,21 @@
                     </div>
 
                     <div id="patternsContainer" class="hidden">
-                        <div class="patterns-count"><span id="patternCount">0</span> tổ hợp số</div>
+                        <div class="patterns-header">
+                            <div class="patterns-count"><span id="patternCount">0</span> tổ hợp số</div>
+                            <button type="button" class="clear-all-btn" id="clearAllPatternsBtn"
+                                aria-label="Xóa tất cả tổ hợp số">🗑️ Xóa hết</button>
+                        </div>
                         <div class="patterns-preview" id="patternsPreview"></div>
                     </div>
 
                     <!-- Prefix for Vinaphone -->
                     <div id="prefixContainer" class="prefix-section hidden">
+                        <div class="preset-row" id="vinaPresetRow" aria-label="Chọn nhanh Vinaphone">
+                            <span class="preset-row-label">⚡ Chọn nhanh:</span>
+                            <button type="button" class="preset-chip" data-preset="vina-tratruoc">📥 Trả trước</button>
+                            <button type="button" class="preset-chip" data-preset="vina-trasau">📥 Trả sau</button>
+                        </div>
                         <div class="prefix-label">🔢 Đầu số:</div>
                         <div class="prefix-grid" id="prefixSelector">
                             <button class="prefix-btn" data-prefix="091">091</button>
@@ -1107,8 +1399,20 @@
                                 <input type="file" id="simFileInput" accept=".csv" aria-hidden="true">
                             </div>
                         </div>
-                        <input type="text" id="simthanglongPrefixInput" class="input-field"
-                            placeholder="VD: 096, 097, 078...">
+                        <div class="preset-row" id="simPrefixPresetRow" aria-label="Đầu số mẫu có sẵn">
+                            <span class="preset-row-label">⚡ Mẫu sẵn:</span>
+                            <button type="button" class="preset-chip" data-preset="prefix-mobi">📥 Mobi (5)</button>
+                            <button type="button" class="preset-chip" data-preset="prefix-viettel">📥 Viettel
+                                (7)</button>
+                            <button type="button" class="preset-chip" data-preset="prefix-vina">📥 Vinaphone
+                                (8)</button>
+                        </div>
+                        <div class="input-row">
+                            <input type="text" id="simthanglongPrefixInput" class="input-field"
+                                placeholder="VD: 096, 097, 078...">
+                            <button type="button" class="clear-all-btn" id="clearSimPrefixBtn"
+                                aria-label="Xóa tất cả đầu số đã nhập" title="Xóa tất cả đầu số">🗑️</button>
+                        </div>
                         <div class="hint">Nhập nhiều đầu số cách nhau bởi dấu phẩy, hoặc tải từ file CSV.</div>
                     </div>
 
@@ -1303,34 +1607,48 @@
                 </div>
             </div>
         </div>
-        
+
         <!-- Footer -->
-        <footer style="text-align: center; margin-top: 32px; padding-bottom: 16px; color: var(--text-dim); font-size: 0.85rem;">
-            Tìm Số Điện Thoại &copy;<span id="current-year"></span> - Phát triển bởi <a href="https://www.facebook.com/lethebinh13" target="_blank" style="color: var(--primary); text-decoration: none; font-weight: 600; transition: opacity 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1">Lê Thế Bình</a>
+        <footer
+            style="text-align: center; margin-top: 32px; padding-bottom: 16px; color: var(--text-dim); font-size: 0.85rem;">
+            Tìm Số Điện Thoại &copy;<span id="current-year"></span> - Phát triển bởi <a
+                href="https://www.facebook.com/lethebinh13" target="_blank"
+                style="color: var(--primary); text-decoration: none; font-weight: 600; transition: opacity 0.2s;"
+                onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1">Lê Thế Bình</a>
         </footer>
     </div>
 
     <!-- License Overlay -->
     <div id="license-badge" class="license-badge" onclick="onLicenseBadgeClick()">
-        <svg id="license-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
+        <svg id="license-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path
+                d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4">
+            </path>
+        </svg>
         <span id="license-badge-text">Nhập License Key</span>
     </div>
 
     <div id="license-overlay" style="display: none;">
         <div class="license-card">
-            <button class="license-close-btn" onclick="closeLicenseOverlay()" title="Đóng" aria-label="Đóng">&times;</button>
+            <button class="license-close-btn" onclick="closeLicenseOverlay()" title="Đóng"
+                aria-label="Đóng">&times;</button>
             <h2 class="license-title">Kích Hoạt Bản Quyền</h2>
             <p class="license-desc">Vui lòng nhập License Key để sử dụng phần mềm không giới hạn.</p>
-            
+
             <div class="license-input-group">
                 <label class="license-label">Mã Máy Tính (Machine ID):</label>
-                <div id="license-machine-id" class="license-machine-id" onclick="copyMachineId(this)" title="Nhấn để copy">Đang tải...</div>
-                <div style="font-size: 0.75rem; color: #64748b; margin-top: -12px; margin-bottom: 16px; text-align: center;">Hãy copy mã này gửi cho Admin để nhận Key kích hoạt.</div>
+                <div id="license-machine-id" class="license-machine-id" onclick="copyMachineId(this)"
+                    title="Nhấn để copy">Đang tải...</div>
+                <div
+                    style="font-size: 0.75rem; color: #64748b; margin-top: -12px; margin-bottom: 16px; text-align: center;">
+                    Hãy copy mã này gửi cho Admin để nhận Key kích hoạt.</div>
             </div>
 
             <div class="license-input-group">
                 <label class="license-label">License Key:</label>
-                <input type="text" id="license-input" class="license-input" placeholder="VD: TS-ABCD-1234-EFGH-5678" autocomplete="off">
+                <input type="text" id="license-input" class="license-input" placeholder="VD: TS-ABCD-1234-EFGH-5678"
+                    autocomplete="off">
                 <div id="license-error" class="license-error"></div>
             </div>
 
@@ -1341,7 +1659,11 @@
     </div>
 
     <div id="trial-watermark" class="trial-watermark">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
         <span>Dùng thử: <span class="countdown" id="trial-countdown">03:00</span></span>
     </div>
 
@@ -1362,7 +1684,9 @@
                 <div class="update-notes" id="update-notes">—</div>
 
                 <div class="update-progress" id="update-progress">
-                    <div class="update-progress-bar"><div class="update-progress-fill" id="update-progress-fill"></div></div>
+                    <div class="update-progress-bar">
+                        <div class="update-progress-fill" id="update-progress-fill"></div>
+                    </div>
                     <div class="update-progress-text">
                         <span id="update-progress-label">Đang tải…</span>
                         <span id="update-progress-percent">0%</span>
@@ -1370,8 +1694,10 @@
                 </div>
             </div>
             <div class="update-actions">
-                <button class="update-btn update-btn-close" id="update-btn-close" onclick="closeUpdateDialog()">Để sau</button>
-                <button class="update-btn update-btn-primary" id="update-btn-primary" onclick="startUpdate()">Tải về và cài đặt</button>
+                <button class="update-btn update-btn-close" id="update-btn-close" onclick="closeUpdateDialog()">Để
+                    sau</button>
+                <button class="update-btn update-btn-primary" id="update-btn-primary" onclick="startUpdate()">Tải về và
+                    cài đặt</button>
             </div>
         </div>
     </div>
@@ -1384,7 +1710,7 @@
         document.getElementById('current-year').textContent = new Date().getFullYear();
 
         // Lắng nghe sự kiện click pattern-remove delegated
-        document.addEventListener('click', function(e) {
+        document.addEventListener('click', function (e) {
             if (e.target.closest('.pattern-remove')) {
                 const index = parseInt(e.target.closest('.pattern-remove').dataset.index);
                 removePattern(index);
@@ -1561,7 +1887,7 @@
                 msg += `Ngày hết hạn: ${d.toLocaleDateString('vi-VN')}\n`;
             }
             msg += `Mã máy: ${currentMachineId}\n\nBạn có muốn Hủy Kích Hoạt để chuyển sang máy khác không?`;
-            
+
             if (confirm(msg)) {
                 deactivateLicense();
             }
@@ -1783,6 +2109,58 @@
         let elapsedInterval = null;
         let currentSource = 'simthanglong';
 
+        // ============== PRESET DATA (embedded từ 5 CSV mẫu) ==============
+        const PRESETS = {
+            'patterns-1': [
+                '*11', '*13', '*15', '*19', '*22', '*27', '*28', '*31', '*33', '*35',
+                '*39', '*41', '*43', '*45', '*49', '*52', '*53', '*54', '*57', '*68',
+                '*82', '*85', '*86', '*87', '*88', '*91', '*93', '*95', '*99'
+            ],
+            'patterns-2': [
+                '*1145', '*1331', '*1341', '*1354', '*1382', '*1513', '*1541', '*1543', '*1553', '*1953',
+                '*2741', '*2831', '*3111', '*3115', '*3145', '*3186', '*3349', '*3511', '*3549', '*3593',
+                '*4349', '*4393', '*4531', '*4593', '*4913', '*4986', '*4987', '*5213', '*5315', '*5353',
+                '*5491', '*5493', '*5593', '*5813', '*6143', '*6154', '*6331', '*6931', '*7135', '*8143',
+                '*8213', '*8527', '*8641', '*8731', '*8813', '*8913', '*8941', '*9133', '*9182', '*9349',
+                '*9353', '*9391', '*9582', '*9915', '*9943', '*1135', '*1141', '*1153', '*1193', '*1313',
+                '*1915', '*1949', '*2786', '*3141', '*3543', '*3943', '*3953', '*4149', '*4343', '*4511',
+                '*4541', '*5391', '*5786', '*6943', '*8131', '*9135', '*9153', '*9315', '*9343', '*9941',
+                '*1131', '*1931', '*3553', '*3941', '*4193', '*4341', '*4931', '*5341', '*5411', '*5441',
+                '*6831', '*9393', '*1941', '*3541', '*4143', '*4153', '*4941', '*5431', '*8531', '*9141',
+                '*9913', '*1319', '*3191', '*3591', '*5231', '*9313', '*9341', '*9931', '*1311', '*1353',
+                '*3935', '*4141', '*5311', '*1531', '*5419', '*9531', '*1391', '*4191', '*3513', '*3153',
+                '*9131', '*4131', '*3131', '*3931'
+            ],
+            'prefix-mobi': ['076', '078', '089', '077', '093'],
+            'prefix-viettel': ['0968', '0982', '0985', '0986', '0987', '0988', '0868'],
+            'prefix-vina': ['091', '094', '088', '085', '084', '083', '082', '081']
+        };
+
+        const VINA_PRESETS = {
+            'vina-tratruoc': {
+                patternKey: 'patterns-1',
+                prefixes: ['094', '088', '081', '082', '083', '084', '085'],
+                planTraTruoc: true,
+                planTraSau: false,
+                label: 'Trả trước'
+            },
+            'vina-trasau': {
+                patternKey: 'patterns-1',
+                prefixes: ['091'],
+                planTraTruoc: false,
+                planTraSau: true,
+                label: 'Trả sau'
+            }
+        };
+
+        const PRESET_LABEL = {
+            'patterns-1': 'Đuôi số 1',
+            'patterns-2': 'Đuôi số 2',
+            'prefix-mobi': 'Mobi',
+            'prefix-viettel': 'Viettel',
+            'prefix-vina': 'Vinaphone'
+        };
+
         // Get API base URL based on source
         function getApiBase() {
             return '';
@@ -1820,7 +2198,7 @@
         sourceSelector.addEventListener('change', (e) => {
             currentSource = e.target.value;
             const isVina = currentSource === 'vinaphone';
-            const isStl  = currentSource === 'simthanglong';
+            const isStl = currentSource === 'simthanglong';
             setVisible(prefixContainer, isVina);
             setVisible(simthanglongPrefixContainer, isStl);
             addLog(`📱 Nguồn: ${currentSource.charAt(0).toUpperCase() + currentSource.slice(1)}`);
@@ -1916,6 +2294,60 @@
             }
         }
 
+        // ============== PRESET LOADERS ==============
+        function applyPatternPreset(key) {
+            const values = PRESETS[key];
+            if (!Array.isArray(values) || values.length === 0) return;
+            let added = 0;
+            values.forEach(p => {
+                const v = String(p).trim();
+                if (v && !patterns.includes(v)) { patterns.push(v); added++; }
+            });
+            updatePatternsUI();
+            const label = PRESET_LABEL[key] || key;
+            if (added > 0) {
+                showToast(`Đã nạp ${added} tổ hợp từ "${label}"`, 'success');
+                addLog(`⚡ Nạp preset "${label}": +${added} tổ hợp số`);
+            } else {
+                showToast(`"${label}" đã có sẵn trong danh sách`, 'info', 2000);
+            }
+        }
+
+        function applySimPrefixPreset(key) {
+            const values = PRESETS[key];
+            if (!Array.isArray(values) || values.length === 0) return;
+            const existing = simthanglongPrefixInput.value.trim();
+            const joined = values.join(', ');
+            simthanglongPrefixInput.value = existing ? existing + ', ' + joined : joined;
+            updateSelectedPrefixes();
+            const label = PRESET_LABEL[key] || key;
+            showToast(`Đã nạp ${values.length} đầu số "${label}"`, 'success');
+            addLog(`⚡ Nạp preset đầu số "${label}": +${values.length}`);
+        }
+
+        function applyVinaPreset(key) {
+            const cfg = VINA_PRESETS[key];
+            if (!cfg) return;
+
+            applyPatternPreset(cfg.patternKey);
+
+            const prefixSet = new Set(cfg.prefixes);
+            prefixSelector.querySelectorAll('.prefix-btn').forEach(btn => {
+                btn.classList.toggle('active', prefixSet.has(btn.dataset.prefix));
+            });
+
+            const traTruoc = document.getElementById('planTraTruoc');
+            const traSau = document.getElementById('planTraSau');
+            if (traTruoc) traTruoc.checked = cfg.planTraTruoc;
+            if (traSau) traSau.checked = cfg.planTraSau;
+
+            updateSelectedPrefixes();
+            updatePlanTypeNote();
+
+            showToast(`Đã áp dụng preset "${cfg.label}"`, 'success');
+            addLog(`⚡ Preset Vinaphone "${cfg.label}": ${cfg.prefixes.join(', ')}`);
+        }
+
         // ============== PATTERN MANAGEMENT ==============
         function addPatternManually() {
             const input = manualPatternInput.value.trim();
@@ -1968,10 +2400,56 @@
             addLog(`➖ Xóa 1 tổ hợp số`);
         }
 
+        function clearAllPatterns() {
+            if (patterns.length === 0) return;
+            const n = patterns.length;
+            patterns = [];
+            updatePatternsUI();
+            showToast(`Đã xóa toàn bộ ${n} tổ hợp số`, 'info');
+            addLog(`🗑️ Xóa toàn bộ ${n} tổ hợp số`);
+        }
+
+        function clearSimPrefixInput() {
+            if (!simthanglongPrefixInput.value.trim()) return;
+            simthanglongPrefixInput.value = '';
+            updateSelectedPrefixes();
+            showToast('Đã xóa toàn bộ đầu số', 'info');
+            addLog('🗑️ Xóa toàn bộ đầu số Simthanglong');
+        }
+
         addPatternBtn.addEventListener('click', addPatternManually);
         manualPatternInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') addPatternManually();
         });
+
+        // ============== CLEAR-ALL BUTTONS WIRING ==============
+        const clearAllPatternsBtn = document.getElementById('clearAllPatternsBtn');
+        if (clearAllPatternsBtn) clearAllPatternsBtn.addEventListener('click', clearAllPatterns);
+        const clearSimPrefixBtn = document.getElementById('clearSimPrefixBtn');
+        if (clearSimPrefixBtn) clearSimPrefixBtn.addEventListener('click', clearSimPrefixInput);
+
+        // ============== PRESET CHIPS WIRING ==============
+        const patternPresetRow = document.getElementById('patternPresetRow');
+        if (patternPresetRow) {
+            patternPresetRow.addEventListener('click', (e) => {
+                const chip = e.target.closest('.preset-chip');
+                if (chip && chip.dataset.preset) applyPatternPreset(chip.dataset.preset);
+            });
+        }
+        const simPrefixPresetRow = document.getElementById('simPrefixPresetRow');
+        if (simPrefixPresetRow) {
+            simPrefixPresetRow.addEventListener('click', (e) => {
+                const chip = e.target.closest('.preset-chip');
+                if (chip && chip.dataset.preset) applySimPrefixPreset(chip.dataset.preset);
+            });
+        }
+        const vinaPresetRow = document.getElementById('vinaPresetRow');
+        if (vinaPresetRow) {
+            vinaPresetRow.addEventListener('click', (e) => {
+                const chip = e.target.closest('.preset-chip');
+                if (chip && chip.dataset.preset) applyVinaPreset(chip.dataset.preset);
+            });
+        }
 
         // ============== PREFIX SELECTOR ==============
         prefixSelector.addEventListener('click', (e) => {
