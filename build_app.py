@@ -78,6 +78,7 @@ def build_app():
         
         # Add data files
         "--add-data", "templates:templates",
+        "--add-data", "assets:assets",
         "--add-data", "app.py:.",
         
         # Hidden imports that PyInstaller might miss

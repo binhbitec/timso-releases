@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # PhoneCrawl Launcher Script
-# Khởi động cả hai server: check_app.py và app.py
+# Khởi động Flask server app.py (đã tích hợp cả Crawl + Check)
 
 # Lấy đường dẫn thư mục chứa script
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -11,9 +11,9 @@ echo "============================================================"
 echo "📱 PHONE CRAWLER - Starting..."
 echo "============================================================"
 
-# Dừng các tiến trình cũ nếu có
-pkill -f "python check_app.py" 2>/dev/null
+# Dừng tiến trình cũ nếu có
 pkill -f "python app.py" 2>/dev/null
+pkill -f "python3 app.py" 2>/dev/null
 
 sleep 1
 
@@ -21,17 +21,15 @@ sleep 1
 if [ -d "venv" ]; then
     echo "🔧 Activating virtual environment..."
     source venv/bin/activate
+elif [ -d ".venv" ]; then
+    echo "🔧 Activating virtual environment (.venv)..."
+    source .venv/bin/activate
 fi
 
-# Khởi động check_app.py (port 8083)
-echo "🔄 Starting Phone Checker (port 8083)..."
-python3 check_app.py &
-CHECK_PID=$!
-
 # Khởi động app.py (port 8080)
-echo "🔄 Starting Main Crawler (port 8080)..."
+echo "🔄 Starting Phone Crawler (port 8080)..."
 python3 app.py &
-VINA_PID=$!
+APP_PID=$!
 
 sleep 2
 
@@ -39,18 +37,17 @@ echo ""
 echo "============================================================"
 echo "✅ PHONE CRAWLER - Started Successfully!"
 echo "============================================================"
-echo "🌐 Phone Checker:    http://localhost:8083"
-echo "🌐 Main Crawler:     http://localhost:8080"
+echo "🌐 URL: http://localhost:8080"
 echo "============================================================"
 echo ""
-echo "💡 Nhấn Ctrl+C để dừng tất cả servers"
+echo "💡 Nhấn Ctrl+C để dừng server"
 echo ""
 
 # Mở trình duyệt
 open "http://localhost:8080"
 
 # Chờ và xử lý tín hiệu dừng
-trap "echo ''; echo '🛑 Đang dừng servers...'; kill $CHECK_PID $VINA_PID 2>/dev/null; echo '✅ Đã dừng tất cả servers!'; exit 0" SIGINT SIGTERM
+trap "echo ''; echo '🛑 Đang dừng server...'; kill $APP_PID 2>/dev/null; echo '✅ Đã dừng!'; exit 0" SIGINT SIGTERM
 
 # Giữ script chạy
 wait

@@ -55,6 +55,19 @@ _RE_PHONE_CLEAN  = re.compile(r'[\s.\-]')
 _RE_PHONE_VALID  = re.compile(r'^0\d{9}$')
 _RE_DIGITS       = re.compile(r'\d+')
 _RE_PRICE_VND    = re.compile(r'[\d,.]+\s*₫')
+_RE_PATTERN_VALID = re.compile(r'^[\d\*]{1,10}$')
+
+
+def _sanitize_patterns(patterns):
+    """Loại bỏ pattern không khớp [0-9*]{1,10}. Trả về (valid_list, invalid_list)."""
+    valid, invalid = [], []
+    for p in patterns or []:
+        s = str(p).strip()
+        if s and _RE_PATTERN_VALID.match(s):
+            valid.append(s)
+        elif s:
+            invalid.append(s)
+    return valid, invalid
 
 # Fix encoding issues on Windows when printing emojis to hidden console
 if sys.platform == 'win32':
@@ -66,7 +79,7 @@ if sys.platform == 'win32':
     except Exception:
         pass
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder='assets', static_url_path='/static')
 CORS(app)
 
 # ─── Directories ───────────────────────────────────────────────────────────────
@@ -1762,8 +1775,11 @@ def start_crawl():
         patterns   = data.get('patterns', [])
         prefixes   = data.get('prefixes', [])
         plan_types = data.get('plan_types', ['Trả trước', 'Trả sau'])
+        patterns, invalid_patterns = _sanitize_patterns(patterns)
+        if invalid_patterns:
+            add_log(source, f"⚠️ Bỏ qua {len(invalid_patterns)} pattern không hợp lệ: {', '.join(invalid_patterns[:5])}")
         if not patterns:
-            return jsonify({'error': 'Không có patterns để crawl'}), 400
+            return jsonify({'error': 'Không có patterns hợp lệ để crawl (chỉ chấp nhận chữ số và dấu *)'}), 400
 
         if source == 'vinaphone':
             if not prefixes:

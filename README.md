@@ -113,14 +113,13 @@ python app.py
 
 ```
 PhoneCrawl/
-├── app.py                 # 🖥️  Unified Backend (Vinaphone + Mobifone + Simthanglong)
-├── check_app.py           # ✅  Server kiểm tra trạng thái số
+├── app.py                 # 🖥️  Unified Backend (Crawl 3 nguồn + Check số)
 ├── templates/
 │   └── index.html         # 🌐  Giao diện web (dark-mode)
 ├── results/               # 💾  Kết quả crawl (CSV — tự tạo)
 ├── uploads/               # 📂  File upload tạm thời
-├── start.sh               # ▶️   Script khởi động tất cả server
-├── stop.sh                # ⏹️   Script dừng tất cả server
+├── start.sh               # ▶️   Script khởi động server
+├── stop.sh                # ⏹️   Script dừng server
 ├── build_app.py           # 🔨  Build .app macOS bằng PyInstaller
 ├── PhoneCrawler.spec      # 📋  PyInstaller spec file
 ├── requirements.txt       # 📦  Python dependencies
