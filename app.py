@@ -2115,7 +2115,7 @@ if __name__ == '__main__':
     # Khởi chạy cửa sổ phần mềm độc lập (Webview)
     print(f"🌐 Đang mở ứng dụng tại cổng nội bộ: {port}")
     webview.create_window(
-        'Phần mềm Tìm Số Điện Thoại',
+        f'Tìm Số Điện Thoại {APP_VERSION}',
         f'http://localhost:{port}',
         width=1280,
         height=800,
