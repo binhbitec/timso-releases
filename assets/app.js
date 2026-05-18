@@ -282,16 +282,22 @@
                 notesEl.textContent = 'Không có ghi chú phát hành.';
             }
             document.getElementById('update-overlay').classList.add('show');
+            document.getElementById('update-overlay').classList.remove('installing');
             document.getElementById('update-progress').classList.remove('show');
-            document.getElementById('update-btn-primary').disabled = false;
-            document.getElementById('update-btn-primary').textContent = 'Tải về và cài đặt';
+            const primary = document.getElementById('update-btn-primary');
+            primary.disabled = false;
+            primary.textContent = 'Tải về và cài đặt';
+            primary.onclick = startUpdate;
+            document.getElementById('update-btn-close').style.display = '';
         }
 
         function closeUpdateDialog() {
-            // Không cho đóng khi đang tải để tránh user tưởng đã hủy
+            // Không cho đóng khi đang tải / đang cài
+            const overlay = document.getElementById('update-overlay');
+            if (overlay.classList.contains('installing')) return;
             const btn = document.getElementById('update-btn-primary');
             if (btn.disabled && btn.textContent.includes('Đang')) return;
-            document.getElementById('update-overlay').classList.remove('show');
+            overlay.classList.remove('show');
             if (_updatePollTimer) { clearInterval(_updatePollTimer); _updatePollTimer = null; }
         }
 
@@ -312,6 +318,7 @@
                     body: JSON.stringify({
                         asset_url: _updateInfo.asset_url,
                         asset_name: _updateInfo.asset_name,
+                        auto_install: true,
                     }),
                 });
                 const json = await res.json();
@@ -333,6 +340,29 @@
             _updatePollTimer = setInterval(pollUpdateProgress, 500);
         }
 
+        function enterInstallingMode() {
+            // Vào pha cài đặt: chặn đóng dialog, đổi UI sang trạng thái "đang cài".
+            const overlay = document.getElementById('update-overlay');
+            overlay.classList.add('installing');
+            document.getElementById('update-btn-close').style.display = 'none';
+            const primary = document.getElementById('update-btn-primary');
+            primary.disabled = true;
+            primary.textContent = 'Đang cài đặt…';
+        }
+
+        function enterFallbackMode(message) {
+            // Auto-install fail → cho user mở installer thủ công.
+            const overlay = document.getElementById('update-overlay');
+            overlay.classList.remove('installing');
+            document.getElementById('update-btn-close').style.display = '';
+            const primary = document.getElementById('update-btn-primary');
+            primary.disabled = false;
+            primary.textContent = 'Mở installer thủ công';
+            primary.onclick = launchManualUpdate;
+            const label = document.getElementById('update-progress-label');
+            label.textContent = message || 'Tự động cài đặt thất bại — bạn có thể mở installer thủ công.';
+        }
+
         async function pollUpdateProgress() {
             try {
                 const res = await fetch('/api/update/progress');
@@ -341,7 +371,6 @@
                 const fill = document.getElementById('update-progress-fill');
                 const label = document.getElementById('update-progress-label');
                 const pct = document.getElementById('update-progress-percent');
-                const btn = document.getElementById('update-btn-primary');
 
                 if (p.status === 'downloading') {
                     fill.style.width = (p.percent || 0) + '%';
@@ -350,29 +379,42 @@
                 } else if (p.status === 'installing') {
                     fill.style.width = '100%';
                     pct.textContent = '100%';
-                    label.textContent = p.message || 'Đang mở installer…';
+                    label.textContent = p.message || 'Đang cài đặt phiên bản mới — vui lòng không tắt cửa sổ…';
+                    enterInstallingMode();
                 } else if (p.status === 'done') {
+                    // Chỉ xảy ra với flow thủ công (auto_install=false)
                     clearInterval(_updatePollTimer); _updatePollTimer = null;
                     fill.style.width = '100%';
                     pct.textContent = '100%';
                     label.textContent = p.message || 'Đã mở installer.';
-                    btn.textContent = 'Thoát để cài đặt';
-                    btn.disabled = false;
-                    btn.onclick = quitForUpdate;
                 } else if (p.status === 'error') {
                     clearInterval(_updatePollTimer); _updatePollTimer = null;
-                    label.textContent = p.message || 'Có lỗi xảy ra.';
-                    btn.disabled = false;
-                    btn.textContent = 'Thử lại';
                     showToast(p.message || 'Lỗi cập nhật', 'error');
+                    enterFallbackMode(p.message);
                 }
             } catch (e) { /* ignore transient errors */ }
         }
 
-        async function quitForUpdate() {
+        async function launchManualUpdate() {
+            const primary = document.getElementById('update-btn-primary');
+            primary.disabled = true;
+            primary.textContent = 'Đang mở…';
             try {
-                await fetch('/api/update/quit', { method: 'POST' });
-            } catch (e) { /* app sẽ thoát ngay nên lỗi này bỏ qua */ }
+                const res = await fetch('/api/update/launch-manual', { method: 'POST' });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                    showToast(json.error || 'Không mở được installer.', 'error');
+                    primary.disabled = false;
+                    primary.textContent = 'Thử lại';
+                    return;
+                }
+                showToast('Đã mở installer. Làm theo hướng dẫn để hoàn tất.', 'info');
+                primary.textContent = 'Đã mở installer';
+            } catch (e) {
+                showToast('Lỗi kết nối.', 'error');
+                primary.disabled = false;
+                primary.textContent = 'Thử lại';
+            }
         }
 
         // ============== UTILITY FUNCTIONS ==============

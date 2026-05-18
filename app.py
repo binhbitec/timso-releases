@@ -1944,34 +1944,11 @@ def api_update_check():
     return jsonify(info)
 
 
-@app.route('/api/update/start', methods=['POST'])
-def api_update_start():
-    data = request.json or {}
-    asset_url = (data.get('asset_url') or '').strip()
-    asset_name = (data.get('asset_name') or '').strip()
-    if not asset_url:
-        # Nếu client không gửi → tự check lại
-        info = updater.check_for_update()
-        asset_url = info.get('asset_url') or ''
-        asset_name = info.get('asset_name') or ''
-    if not asset_url:
-        return jsonify({'success': False, 'error': 'Không tìm thấy file cài đặt phù hợp cho hệ điều hành này.'}), 400
-    res = updater.start_update(asset_url, asset_name)
-    if not res.get('started'):
-        return jsonify({'success': False, 'error': 'Tiến trình tải đang chạy.'}), 409
-    return jsonify({'success': True})
-
-
-@app.route('/api/update/progress')
-def api_update_progress():
-    return jsonify(updater.get_progress())
-
-
-@app.route('/api/update/quit', methods=['POST'])
-def api_update_quit():
-    """Đóng app để installer có thể ghi đè file đang chạy (Windows)."""
+def _request_app_shutdown(delay: float = 0.4):
+    """Đóng webview + thoát process. Dùng cho cả /api/update/quit và
+    auto-installer callback từ updater."""
     def _shutdown():
-        time.sleep(0.4)
+        time.sleep(delay)
         try:
             for w in (webview.windows or []):
                 try:
@@ -1982,6 +1959,51 @@ def api_update_quit():
             pass
         os._exit(0)
     threading.Thread(target=_shutdown, daemon=True).start()
+
+
+# updater._spawn_auto_install_* sẽ gọi callback này sau khi spawn helper xong.
+updater.set_exit_callback(_request_app_shutdown)
+
+
+@app.route('/api/update/start', methods=['POST'])
+def api_update_start():
+    data = request.json or {}
+    asset_url = (data.get('asset_url') or '').strip()
+    asset_name = (data.get('asset_name') or '').strip()
+    auto_install = data.get('auto_install', True)
+    if not asset_url:
+        # Nếu client không gửi → tự check lại
+        info = updater.check_for_update()
+        asset_url = info.get('asset_url') or ''
+        asset_name = info.get('asset_name') or ''
+    if not asset_url:
+        return jsonify({'success': False, 'error': 'Không tìm thấy file cài đặt phù hợp cho hệ điều hành này.'}), 400
+    res = updater.start_update(asset_url, asset_name, auto_install=bool(auto_install))
+    if not res.get('started'):
+        return jsonify({'success': False, 'error': 'Tiến trình tải đang chạy.'}), 409
+    return jsonify({'success': True})
+
+
+@app.route('/api/update/progress')
+def api_update_progress():
+    return jsonify(updater.get_progress())
+
+
+@app.route('/api/update/launch-manual', methods=['POST'])
+def api_update_launch_manual():
+    """Fallback khi auto-install fail: mở installer đã tải xuống theo
+    flow cũ (DMG Finder / Setup.exe wizard)."""
+    res = updater.launch_manual()
+    if not res.get('success'):
+        return jsonify(res), 400
+    return jsonify(res)
+
+
+@app.route('/api/update/quit', methods=['POST'])
+def api_update_quit():
+    """Đóng app thủ công (giữ cho tương thích — flow auto-install đã
+    tự thoát qua updater.set_exit_callback)."""
+    _request_app_shutdown(0.4)
     return jsonify({'success': True})
 
 
