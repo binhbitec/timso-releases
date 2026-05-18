@@ -220,10 +220,67 @@
             }
         }
 
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function renderInlineMarkdown(text) {
+            // Đã được escape trước. Áp dụng inline: code, bold, italic, link
+            let out = text;
+            // inline code `code`
+            out = out.replace(/`([^`]+)`/g, (_m, c) => `<code>${c}</code>`);
+            // bold **text**
+            out = out.replace(/\*\*([^*]+)\*\*/g, (_m, c) => `<strong>${c}</strong>`);
+            // italic *text* (tránh xung đột với bold đã thay)
+            out = out.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, (_m, p, c) => `${p}<em>${c}</em>`);
+            // link [text](url)
+            out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+            return out;
+        }
+
+        function renderMarkdown(md) {
+            const lines = String(md).replace(/\r\n?/g, '\n').split('\n');
+            const html = [];
+            let inList = false;
+            const closeList = () => { if (inList) { html.push('</ul>'); inList = false; } };
+
+            for (let raw of lines) {
+                const line = escapeHtml(raw);
+                const trimmed = line.trim();
+                if (!trimmed) { closeList(); continue; }
+
+                let m;
+                if ((m = trimmed.match(/^######\s+(.*)$/))) { closeList(); html.push(`<h6>${renderInlineMarkdown(m[1])}</h6>`); }
+                else if ((m = trimmed.match(/^#####\s+(.*)$/))) { closeList(); html.push(`<h5>${renderInlineMarkdown(m[1])}</h5>`); }
+                else if ((m = trimmed.match(/^####\s+(.*)$/))) { closeList(); html.push(`<h4>${renderInlineMarkdown(m[1])}</h4>`); }
+                else if ((m = trimmed.match(/^###\s+(.*)$/))) { closeList(); html.push(`<h4>${renderInlineMarkdown(m[1])}</h4>`); }
+                else if ((m = trimmed.match(/^##\s+(.*)$/))) { closeList(); html.push(`<h3>${renderInlineMarkdown(m[1])}</h3>`); }
+                else if ((m = trimmed.match(/^#\s+(.*)$/))) { closeList(); html.push(`<h3>${renderInlineMarkdown(m[1])}</h3>`); }
+                else if ((m = trimmed.match(/^[-*+]\s+(.*)$/))) {
+                    if (!inList) { html.push('<ul>'); inList = true; }
+                    html.push(`<li>${renderInlineMarkdown(m[1])}</li>`);
+                }
+                else { closeList(); html.push(`<p>${renderInlineMarkdown(trimmed)}</p>`); }
+            }
+            closeList();
+            return html.join('');
+        }
+
         function showUpdateDialog(info) {
             document.getElementById('update-current').textContent = info.current || '—';
             document.getElementById('update-latest').textContent = info.latest || '—';
-            document.getElementById('update-notes').textContent = (info.notes || '').trim() || 'Không có ghi chú phát hành.';
+            const notesEl = document.getElementById('update-notes');
+            const notes = (info.notes || '').trim();
+            if (notes) {
+                notesEl.innerHTML = renderMarkdown(notes);
+            } else {
+                notesEl.textContent = 'Không có ghi chú phát hành.';
+            }
             document.getElementById('update-overlay').classList.add('show');
             document.getElementById('update-progress').classList.remove('show');
             document.getElementById('update-btn-primary').disabled = false;
