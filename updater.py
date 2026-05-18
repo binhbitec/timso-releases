@@ -33,7 +33,7 @@ except Exception:
 
 
 GITHUB_OWNER = "binhbitec"
-GITHUB_REPO = "timso_v1.01"
+GITHUB_REPO = "timso-releases"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 REQUEST_TIMEOUT = 10
 DOWNLOAD_TIMEOUT = 600

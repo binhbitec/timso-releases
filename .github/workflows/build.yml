@@ -167,9 +167,12 @@ jobs:
       - name: 📋 List downloaded artifacts
         run: ls -laR artifacts/
 
-      - name: 🚀 Create GitHub Release
+      - name: 🚀 Create GitHub Release (public mirror)
         uses: softprops/action-gh-release@v2
         with:
+          repository: binhbitec/timso-releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ github.ref_name }}
           name: "Tìm Số Điện Thoại ${{ github.ref_name }}"
           body: |
             ## 📱 Tìm Số Điện Thoại - ${{ github.ref_name }}
