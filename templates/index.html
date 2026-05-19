@@ -4,7 +4,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>📱 Tìm Số Điện Thoại</title>
+    <title>Tìm Số Điện Thoại</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('ts-theme');
+                if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+            } catch (e) { }
+        })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -13,19 +21,120 @@
 </head>
 
 <body>
+    <!-- SVG sprite -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="6 4 20 12 6 20 6 4" />
+            </symbol>
+            <symbol id="i-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+            </symbol>
+            <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+            </symbol>
+            <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+            </symbol>
+            <symbol id="i-file-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 3 14 8 19 8" />
+                <path d="M12 18v-6" />
+                <polyline points="9 15 12 12 15 15" />
+            </symbol>
+            <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </symbol>
+            <symbol id="i-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="8 12 11 15 16 9" />
+            </symbol>
+            <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+            </symbol>
+            <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </symbol>
+            <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </symbol>
+            <symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="2" width="14" height="20" rx="3" />
+                <line x1="12" y1="18" x2="12" y2="18" />
+            </symbol>
+            <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+            </symbol>
+            <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+            </symbol>
+            <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+            </symbol>
+        </defs>
+    </svg>
+
     <div class="container">
-        <header>
-            <h1><a href="/">📱 Tìm Số</a></h1>
-            <p>Tìm và Check số điện thoại</p>
+        <header class="app-bar">
+            <a href="/" class="brand" aria-label="Tìm Số - Trang chủ">
+                <svg class="brand-logo" aria-hidden="true">
+                    <use href="#i-phone" />
+                </svg>
+                <span class="brand-name">Tìm Số</span>
+                <span class="brand-tag">Crawl &amp; Check số điện thoại</span>
+            </a>
+            <div class="app-bar-actions">
+                <button id="themeToggle" class="icon-btn" type="button" aria-label="Đổi chế độ sáng/tối"
+                    title="Đổi giao diện sáng/tối">
+                    <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun" /></svg>
+                    <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon" /></svg>
+                </button>
+                <div id="license-badge" class="license-badge" onclick="onLicenseBadgeClick()" role="button"
+                    tabindex="0">
+                    <svg id="license-badge-icon" width="14" height="14" aria-hidden="true">
+                        <use href="#i-key" />
+                    </svg>
+                    <span id="license-badge-text">Nhập License Key</span>
+                </div>
+            </div>
         </header>
 
         <!-- Tabs -->
-        <div class="tabs" role="tablist" aria-label="Chức năng chính">
+        <nav class="tabs" role="tablist" aria-label="Chức năng chính">
             <button class="tab-btn active" data-tab="crawl" role="tab" aria-selected="true" aria-controls="crawl-tab"
-                id="tab-crawl">🔍 Tìm Số</button>
+                id="tab-crawl" type="button">
+                <svg class="i" aria-hidden="true"><use href="#i-search" /></svg>
+                <span>Tìm Số</span>
+            </button>
             <button class="tab-btn" data-tab="check" role="tab" aria-selected="false" aria-controls="check-tab"
-                id="tab-check">✅ Kiểm Tra Số</button>
-        </div>
+                id="tab-check" type="button">
+                <svg class="i" aria-hidden="true"><use href="#i-check-circle" /></svg>
+                <span>Kiểm Tra Số</span>
+            </button>
+        </nav>
 
         <!-- ============== TAB 1: TÌM SỐ ============== -->
         <div id="crawl-tab" class="tab-content active" role="tabpanel" aria-labelledby="tab-crawl">
@@ -33,40 +142,42 @@
                 <!-- Left: Config Panel -->
                 <div class="card">
                     <!-- Source -->
-                    <div class="card-title">🌐 Nguồn</div>
-                    <select id="sourceSelector" class="source-select">
+                    <div class="card-title">Nguồn</div>
+                    <select id="sourceSelector" class="source-select" aria-label="Chọn nguồn dữ liệu">
                         <option value="vinaphone">Vinaphone</option>
                         <option value="mobifone">Mobifone</option>
                         <option value="simthanglong" selected>Simthanglong</option>
                     </select>
 
                     <!-- Upload & Pattern -->
-                    <div class="card-title">📋 Tổ hợp số cần tìm</div>
-                    <div class="upload-row">
-                        <div class="upload-zone" id="uploadZone" role="button" tabindex="0"
-                            aria-label="Tải file CSV chứa tổ hợp số">
-                            📄 Tải CSV
-                            <input type="file" id="fileInput" accept=".csv" aria-hidden="true">
+                    <div class="card-title">Tổ hợp số cần tìm</div>
+                    <label class="upload-zone" id="uploadZone" role="button" tabindex="0"
+                        aria-label="Tải file CSV chứa tổ hợp số">
+                        <svg class="upload-icon" aria-hidden="true"><use href="#i-file-up" /></svg>
+                        <div class="upload-text">
+                            <strong>Kéo thả file CSV</strong>
+                            <span class="upload-hint">hoặc bấm để chọn</span>
                         </div>
-                    </div>
+                        <input type="file" id="fileInput" accept=".csv" aria-hidden="true">
+                    </label>
 
                     <div class="preset-row" id="patternPresetRow" aria-label="Tổ hợp số mẫu có sẵn">
-                        <span class="preset-row-label">⚡ Mẫu đuôi số:</span>
-                        <button type="button" class="preset-chip" data-preset="patterns-1">📥 *XX (29)</button>
-                        <button type="button" class="preset-chip" data-preset="patterns-2">📥 *XXXX (124)</button>
+                        <span class="preset-row-label">Gợi ý:</span>
+                        <button type="button" class="preset-chip" data-preset="patterns-1">*XX (29)</button>
+                        <button type="button" class="preset-chip" data-preset="patterns-2">*XXXX (124)</button>
                     </div>
 
                     <div class="input-row">
                         <input type="text" id="manualPatternInput" class="input-field"
                             placeholder="Nhập tổ hợp số: *31, *68, 888...">
-                        <button class="btn btn-primary btn-sm" id="addPatternBtn">Thêm</button>
+                        <button class="btn btn-primary btn-sm" id="addPatternBtn" type="button">Thêm</button>
                     </div>
 
                     <div id="patternsContainer" class="hidden">
                         <div class="patterns-header">
                             <div class="patterns-count"><span id="patternCount">0</span> tổ hợp số</div>
                             <button type="button" class="clear-all-btn" id="clearAllPatternsBtn"
-                                aria-label="Xóa tất cả tổ hợp số">🗑️ Xóa hết</button>
+                                aria-label="Xoá tất cả tổ hợp số">Xoá hết</button>
                         </div>
                         <div class="patterns-preview" id="patternsPreview"></div>
                     </div>
@@ -74,31 +185,31 @@
                     <!-- Prefix for Vinaphone -->
                     <div id="prefixContainer" class="prefix-section hidden">
                         <div class="preset-row" id="vinaPresetRow" aria-label="Chọn nhanh Vinaphone">
-                            <span class="preset-row-label">⚡ Chọn nhanh:</span>
-                            <button type="button" class="preset-chip" data-preset="vina-tratruoc">📥 Trả trước</button>
-                            <button type="button" class="preset-chip" data-preset="vina-trasau">📥 Trả sau</button>
+                            <span class="preset-row-label">Chọn nhanh:</span>
+                            <button type="button" class="preset-chip" data-preset="vina-tratruoc">Trả trước</button>
+                            <button type="button" class="preset-chip" data-preset="vina-trasau">Trả sau</button>
                         </div>
-                        <div class="prefix-label">🔢 Đầu số:</div>
+                        <div class="prefix-label">Đầu số</div>
                         <div class="prefix-grid" id="prefixSelector">
-                            <button class="prefix-btn" data-prefix="091">091</button>
-                            <button class="prefix-btn" data-prefix="094">094</button>
-                            <button class="prefix-btn" data-prefix="088">088</button>
-                            <button class="prefix-btn" data-prefix="081">081</button>
-                            <button class="prefix-btn active" data-prefix="082">082</button>
-                            <button class="prefix-btn" data-prefix="083">083</button>
-                            <button class="prefix-btn" data-prefix="084">084</button>
-                            <button class="prefix-btn" data-prefix="085">085</button>
+                            <button class="prefix-btn" data-prefix="091" type="button">091</button>
+                            <button class="prefix-btn" data-prefix="094" type="button">094</button>
+                            <button class="prefix-btn" data-prefix="088" type="button">088</button>
+                            <button class="prefix-btn" data-prefix="081" type="button">081</button>
+                            <button class="prefix-btn active" data-prefix="082" type="button">082</button>
+                            <button class="prefix-btn" data-prefix="083" type="button">083</button>
+                            <button class="prefix-btn" data-prefix="084" type="button">084</button>
+                            <button class="prefix-btn" data-prefix="085" type="button">085</button>
                         </div>
                         <!-- Loại hình -->
-                        <div class="prefix-label" style="margin-top:10px">🏷️ Loại hình:</div>
+                        <div class="prefix-label" style="margin-top:10px">Loại hình</div>
                         <div class="plan-type-row" id="planTypeContainer">
                             <label class="plan-type-label">
                                 <input type="checkbox" id="planTraTruoc" value="Trả trước" checked>
-                                <span>💳 Trả trước</span>
+                                <span>Trả trước</span>
                             </label>
                             <label class="plan-type-label">
                                 <input type="checkbox" id="planTraSau" value="Trả sau" checked>
-                                <span>💳 Trả sau</span>
+                                <span>Trả sau</span>
                             </label>
                             <div class="plan-type-note" id="planTypeNote"></div>
                         </div>
@@ -106,76 +217,80 @@
 
                     <!-- Prefix for Simthanglong -->
                     <div id="simthanglongPrefixContainer" class="prefix-section hidden">
-                        <div class="prefix-label">🔢 Đầu số Simthanglong:</div>
-                        <div class="upload-row" style="margin-bottom: 12px;">
-                            <div class="upload-zone" id="simUploadZone" role="button" tabindex="0"
-                                aria-label="Tải file CSV chứa đầu số">
-                                📄 Tải CSV đầu số
-                                <input type="file" id="simFileInput" accept=".csv" aria-hidden="true">
+                        <div class="prefix-label">Đầu số Simthanglong</div>
+                        <label class="upload-zone upload-zone-compact" id="simUploadZone" role="button" tabindex="0"
+                            aria-label="Tải file CSV chứa đầu số">
+                            <svg class="upload-icon" aria-hidden="true"><use href="#i-file-up" /></svg>
+                            <div class="upload-text">
+                                <strong>Kéo thả CSV đầu số</strong>
+                                <span class="upload-hint">hoặc bấm để chọn</span>
                             </div>
-                        </div>
+                            <input type="file" id="simFileInput" accept=".csv" aria-hidden="true">
+                        </label>
                         <div class="preset-row" id="simPrefixPresetRow" aria-label="Đầu số mẫu có sẵn">
-                            <span class="preset-row-label">⚡ Mẫu sẵn:</span>
-                            <button type="button" class="preset-chip" data-preset="prefix-mobi">📥 Mobi (5)</button>
-                            <button type="button" class="preset-chip" data-preset="prefix-viettel">📥 Viettel
-                                (7)</button>
-                            <button type="button" class="preset-chip" data-preset="prefix-vina">📥 Vinaphone
-                                (8)</button>
+                            <span class="preset-row-label">Mẫu sẵn:</span>
+                            <button type="button" class="preset-chip" data-preset="prefix-mobi">Mobi (5)</button>
+                            <button type="button" class="preset-chip" data-preset="prefix-viettel">Viettel (7)</button>
+                            <button type="button" class="preset-chip" data-preset="prefix-vina">Vinaphone (8)</button>
                         </div>
                         <div class="input-row">
                             <input type="text" id="simthanglongPrefixInput" class="input-field"
                                 placeholder="VD: 096, 097, 078...">
                             <button type="button" class="clear-all-btn" id="clearSimPrefixBtn"
-                                aria-label="Xóa tất cả đầu số đã nhập" title="Xóa tất cả đầu số">🗑️</button>
+                                aria-label="Xoá tất cả đầu số đã nhập" title="Xoá tất cả đầu số">Xoá</button>
                         </div>
                         <div class="hint">Nhập nhiều đầu số cách nhau bởi dấu phẩy, hoặc tải từ file CSV.</div>
                     </div>
 
                     <!-- Start Button -->
-                    <button class="btn btn-primary btn-full" id="startBtn" disabled aria-label="Bắt đầu tìm số">
-                        <span class="btn-text">🚀 Bắt đầu Thu thập</span>
+                    <button class="btn btn-primary btn-full" id="startBtn" type="button" disabled
+                        aria-label="Bắt đầu tìm số">
+                        <svg class="i" aria-hidden="true"><use href="#i-play" /></svg>
+                        <span class="btn-text">Bắt đầu Thu thập</span>
                     </button>
 
                     <!-- Logs -->
-                    <div class="log-section">
-                        <button type="button" class="card-title log-toggle" aria-expanded="true">
-                            <span class="log-toggle-icon">▾</span>
-                            📝 Nhật ký
+                    <section class="log-section collapsed">
+                        <button type="button" class="card-title log-toggle" aria-expanded="false"
+                            aria-controls="logContainer">
+                            <svg class="i log-toggle-icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                            <svg class="i log-icon" aria-hidden="true"><use href="#i-terminal" /></svg>
+                            <span>Nhật ký</span>
                         </button>
                         <div class="log-container" id="logContainer">
                             <div class="log-entry">Sẵn sàng...</div>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
                 <!-- Right: Status Panel -->
                 <div class="card status-panel">
                     <div class="status-header">
-                        <div class="card-title card-title-no-mb">📊 Trạng thái</div>
+                        <div class="card-title card-title-no-mb">Trạng thái</div>
                         <span class="status-badge status-idle" id="statusBadge">Chờ</span>
                     </div>
 
                     <!-- Progress -->
-                    <div>
+                    <div class="progress-block">
+                        <div class="progress-head">
+                            <span id="progressText" class="mono">0 / 0</span>
+                            <span id="progressPercent" class="progress-percent">0%</span>
+                        </div>
                         <div class="progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0"
                             aria-valuemax="100" id="progressBarCrawl">
                             <div class="progress-fill" id="progressFill"></div>
                         </div>
-                        <div class="progress-text">
-                            <span id="progressText">0 / 0</span>
-                            <span id="currentPattern">--</span>
+                        <div class="progress-foot">
+                            <span class="muted">Đang xử lý:</span>
+                            <span id="currentPattern" class="mono">--</span>
                         </div>
                     </div>
 
                     <!-- Stats -->
-                    <div class="stats-grid">
+                    <div class="stats-grid stats-grid-2col">
                         <div class="stat-box">
                             <div class="stat-value" id="foundCount">0</div>
-                            <div class="stat-label">Số tìm thấy</div>
-                        </div>
-                        <div class="stat-box">
-                            <div class="stat-value" id="progressPercent">0%</div>
-                            <div class="stat-label">Tiến độ</div>
+                            <div class="stat-label">Đã tìm thấy</div>
                         </div>
                         <div class="stat-box">
                             <div class="stat-value" id="elapsed">00:00</div>
@@ -184,15 +299,20 @@
                     </div>
 
                     <!-- Actions -->
-                    <div class="action-buttons">
-                        <button class="btn btn-warning hidden" id="stopBtn" aria-label="Dừng thu thập">
-                            ⏸️ Dừng
+                    <div class="action-bar">
+                        <button class="btn btn-warning hidden" id="stopBtn" type="button" aria-label="Dừng thu thập">
+                            <svg class="i" aria-hidden="true"><use href="#i-square" /></svg>
+                            <span>Dừng</span>
                         </button>
-                        <button class="btn btn-success" id="downloadBtn" disabled aria-label="Tải kết quả">
-                            📥 Tải kết quả
+                        <button class="btn btn-success" id="downloadBtn" type="button" disabled
+                            aria-label="Tải kết quả">
+                            <svg class="i" aria-hidden="true"><use href="#i-download" /></svg>
+                            <span>Tải kết quả</span>
                         </button>
-                        <button class="btn btn-danger" id="clearBtn" aria-label="Xóa tất cả kết quả">
-                            🗑️ Xóa
+                        <button class="btn btn-ghost-danger" id="clearBtn" type="button"
+                            aria-label="Xoá tất cả kết quả">
+                            <svg class="i" aria-hidden="true"><use href="#i-trash" /></svg>
+                            <span>Xoá</span>
                         </button>
                     </div>
                 </div>
@@ -204,82 +324,93 @@
             <div class="main-grid">
                 <!-- Left: Config -->
                 <div class="card">
-                    <div class="card-title">📂 Tải file CSV chứa danh sách số</div>
-                    <div class="upload-row">
-                        <div class="upload-zone" id="checkUploadZone" role="button" tabindex="0"
-                            aria-label="Tải file CSV chứa danh sách số điện thoại">
-                            📄 Chọn hoặc kéo thả file CSV
-                            <input type="file" id="checkFileInput" accept=".csv" aria-hidden="true">
+                    <div class="card-title">Tải file CSV chứa danh sách số</div>
+                    <label class="upload-zone" id="checkUploadZone" role="button" tabindex="0"
+                        aria-label="Tải file CSV chứa danh sách số điện thoại">
+                        <svg class="upload-icon" aria-hidden="true"><use href="#i-file-up" /></svg>
+                        <div class="upload-text">
+                            <strong>Kéo thả file CSV</strong>
+                            <span class="upload-hint">hoặc bấm để chọn</span>
                         </div>
-                    </div>
+                        <input type="file" id="checkFileInput" accept=".csv" aria-hidden="true">
+                    </label>
 
                     <div id="checkFileInfo" class="hidden mb-12">
-                        <div class="patterns-count">📱 <span id="checkPhoneCount">0</span> số điện thoại</div>
+                        <div class="patterns-count"><span id="checkPhoneCount">0</span> số điện thoại</div>
                         <div class="patterns-preview" id="checkPhonesPreview"></div>
                     </div>
 
-                    <!-- Options -->
-                    <div class="prefix-section">
-                        <div class="prefix-label">⚙️ Tùy chọn:</div>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="onlyExistingCheckbox" checked>
-                            Chỉ lưu số còn tồn tại
-                        </label>
-                    </div>
-
-                    <div class="input-row mb-12">
-                        <div class="flex-1">
-                            <label class="label-dim">Đồng thời:</label>
-                            <input type="number" id="checkConcurrency" class="input-field input-full" value="5" min="1"
-                                max="20">
+                    <!-- Advanced options -->
+                    <details class="advanced-panel">
+                        <summary>Tuỳ chọn nâng cao</summary>
+                        <div class="advanced-body">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="onlyExistingCheckbox" checked>
+                                <span>Chỉ lưu số còn tồn tại</span>
+                            </label>
+                            <div class="input-row mb-12">
+                                <div class="flex-1">
+                                    <label class="label-dim" for="checkConcurrency">Đồng thời</label>
+                                    <input type="number" id="checkConcurrency" class="input-field input-full" value="5"
+                                        min="1" max="20">
+                                </div>
+                                <div class="flex-1">
+                                    <label class="label-dim" for="checkBatchSize">Số lượng mỗi đợt</label>
+                                    <input type="number" id="checkBatchSize" class="input-field input-full" value="100"
+                                        min="10" max="500">
+                                </div>
+                            </div>
                         </div>
-                        <div class="flex-1">
-                            <label class="label-dim">Số lượng mỗi đợt:</label>
-                            <input type="number" id="checkBatchSize" class="input-field input-full" value="100" min="10"
-                                max="500">
-                        </div>
-                    </div>
+                    </details>
 
                     <!-- Start Button -->
-                    <button class="btn btn-primary btn-full" id="startCheckBtn" disabled
+                    <button class="btn btn-primary btn-full" id="startCheckBtn" type="button" disabled
                         aria-label="Bắt đầu kiểm tra số">
-                        <span class="btn-text">🔍 Bắt đầu Kiểm Tra</span>
+                        <svg class="i" aria-hidden="true"><use href="#i-play" /></svg>
+                        <span class="btn-text">Bắt đầu Kiểm Tra</span>
                     </button>
 
                     <!-- Logs -->
-                    <div class="log-section">
-                        <button type="button" class="card-title log-toggle" aria-expanded="true">
-                            <span class="log-toggle-icon">▾</span>
-                            📝 Nhật ký
+                    <section class="log-section collapsed">
+                        <button type="button" class="card-title log-toggle" aria-expanded="false"
+                            aria-controls="checkLogContainer">
+                            <svg class="i log-toggle-icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                            <svg class="i log-icon" aria-hidden="true"><use href="#i-terminal" /></svg>
+                            <span>Nhật ký</span>
                         </button>
                         <div class="log-container" id="checkLogContainer">
                             <div class="log-entry">Sẵn sàng kiểm tra số...</div>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
                 <!-- Right: Status Panel -->
                 <div class="card status-panel">
                     <div class="status-header">
-                        <div class="card-title card-title-no-mb">📊 Trạng thái</div>
+                        <div class="card-title card-title-no-mb">Trạng thái</div>
                         <span class="status-badge status-idle" id="checkStatusBadge">Chờ</span>
                     </div>
 
                     <!-- Current Phone Display -->
                     <div class="current-phone-box hidden" id="currentPhoneDisplay">
-                        <div class="current-phone-label">Đang kiểm tra:</div>
+                        <div class="current-phone-label">Đang kiểm tra</div>
                         <div class="current-phone-number" id="checkCurrentPhone">--</div>
                     </div>
 
                     <!-- Progress -->
-                    <div>
+                    <div class="progress-block">
+                        <div class="progress-head">
+                            <span id="checkProgressText" class="mono">0 / 0</span>
+                            <span id="checkProgressPercent" class="progress-percent">0%</span>
+                        </div>
                         <div class="progress-bar" role="progressbar" aria-valuenow="0" aria-valuemin="0"
                             aria-valuemax="100" id="progressBarCheck">
                             <div class="progress-fill" id="checkProgressFill"></div>
                         </div>
-                        <div class="progress-text">
-                            <span id="checkProgressText">0 / 0</span>
-                            <span id="checkProgressLabel"></span>
+                        <div class="progress-foot">
+                            <span id="checkProgressLabel" class="muted"></span>
+                            <span class="mono"><svg class="i inline-i" aria-hidden="true"><use href="#i-clock" /></svg>
+                                <span id="checkElapsed">00:00</span></span>
                         </div>
                     </div>
 
@@ -303,26 +434,17 @@
                         </div>
                     </div>
 
-                    <!-- Time -->
-                    <div class="stats-grid stats-grid-2col">
-                        <div class="stat-box">
-                            <div class="stat-value" id="checkProgressPercent">0%</div>
-                            <div class="stat-label">Tiến độ</div>
-                        </div>
-                        <div class="stat-box">
-                            <div class="stat-value" id="checkElapsed">00:00</div>
-                            <div class="stat-label">Thời gian</div>
-                        </div>
-                    </div>
-
                     <!-- Actions -->
-                    <div class="action-buttons">
-                        <button class="btn btn-success" id="checkDownloadBtn" disabled
+                    <div class="action-bar">
+                        <button class="btn btn-success" id="checkDownloadBtn" type="button" disabled
                             aria-label="Tải kết quả kiểm tra">
-                            📥 Tải kết quả
+                            <svg class="i" aria-hidden="true"><use href="#i-download" /></svg>
+                            <span>Tải kết quả</span>
                         </button>
-                        <button class="btn btn-danger" id="checkClearBtn" aria-label="Xóa kết quả kiểm tra">
-                            🗑️ Xóa
+                        <button class="btn btn-ghost-danger" id="checkClearBtn" type="button"
+                            aria-label="Xoá kết quả kiểm tra">
+                            <svg class="i" aria-hidden="true"><use href="#i-trash" /></svg>
+                            <span>Xoá</span>
                         </button>
                     </div>
                 </div>
@@ -330,27 +452,16 @@
         </div>
 
         <!-- Footer -->
-        <footer
-            style="text-align: center; margin-top: 32px; padding-bottom: 16px; color: var(--text-dim); font-size: 0.85rem;">
-            Tìm Số Điện Thoại &copy;<span id="current-year"></span> - Phát triển bởi <a
-                href="https://www.facebook.com/lethebinh13" target="_blank"
-                style="color: var(--primary); text-decoration: none; font-weight: 600; transition: opacity 0.2s;"
-                onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1">Lê Thế Bình</a>
+        <footer class="app-footer">
+            <span>Tìm Số Điện Thoại &copy; <span id="current-year"></span></span>
+            <span class="dot-sep">·</span>
+            <span>Phát triển bởi <a href="https://www.facebook.com/lethebinh13" target="_blank"
+                    rel="noopener">Lê Thế Bình</a></span>
         </footer>
     </div>
 
-    <!-- License Overlay -->
-    <div id="license-badge" class="license-badge" onclick="onLicenseBadgeClick()">
-        <svg id="license-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path
-                d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4">
-            </path>
-        </svg>
-        <span id="license-badge-text">Nhập License Key</span>
-    </div>
-
-    <div id="license-overlay" style="display: none;">
+    <!-- License overlay -->
+    <div id="license-overlay" class="overlay" style="display: none;">
         <div class="license-card">
             <button class="license-close-btn" onclick="closeLicenseOverlay()" title="Đóng"
                 aria-label="Đóng">&times;</button>
@@ -358,38 +469,33 @@
             <p class="license-desc">Vui lòng nhập License Key để sử dụng phần mềm không giới hạn.</p>
 
             <div class="license-input-group">
-                <label class="license-label">Mã Máy Tính (Machine ID):</label>
+                <label class="license-label">Mã Máy Tính (Machine ID)</label>
                 <div id="license-machine-id" class="license-machine-id" onclick="copyMachineId(this)"
                     title="Nhấn để copy">Đang tải...</div>
-                <div
-                    style="font-size: 0.75rem; color: #64748b; margin-top: -12px; margin-bottom: 16px; text-align: center;">
-                    Hãy copy mã này gửi cho Admin để nhận Key kích hoạt.</div>
+                <div class="license-hint">Hãy copy mã này gửi cho Admin để nhận Key kích hoạt.</div>
             </div>
 
             <div class="license-input-group">
-                <label class="license-label">License Key:</label>
+                <label class="license-label" for="license-input">License Key</label>
                 <input type="text" id="license-input" class="license-input" placeholder="VD: TS-ABCD-1234-EFGH-5678"
                     autocomplete="off">
                 <div id="license-error" class="license-error"></div>
             </div>
 
-            <button id="btn-activate-license" class="btn-license" onclick="activateLicense()">
+            <button id="btn-activate-license" class="btn-license" onclick="activateLicense()" type="button">
                 <span>Kích Hoạt Ngay</span>
             </button>
         </div>
     </div>
 
+    <!-- Trial watermark -->
     <div id="trial-watermark" class="trial-watermark">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-        <span>Dùng thử: <span class="countdown" id="trial-countdown">03:00</span></span>
+        <svg class="i" aria-hidden="true"><use href="#i-clock" /></svg>
+        <span>Dùng thử: <span class="countdown" id="trial-countdown" aria-live="polite">03:00</span></span>
     </div>
 
     <!-- Update dialog -->
-    <div id="update-overlay" role="dialog" aria-modal="true" aria-labelledby="update-title">
+    <div id="update-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="update-title">
         <div class="update-card">
             <div class="update-header">
                 <span class="dot"></span>
@@ -401,7 +507,7 @@
                     &nbsp;·&nbsp;
                     Phiên bản mới: <span class="new" id="update-latest">—</span>
                 </div>
-                <div class="update-notes-label">Nội dung cập nhật:</div>
+                <div class="update-notes-label">Nội dung cập nhật</div>
                 <div class="update-notes" id="update-notes">—</div>
 
                 <div class="update-progress" id="update-progress">
@@ -415,19 +521,20 @@
                 </div>
             </div>
             <div class="update-actions">
-                <button class="update-btn update-btn-close" id="update-btn-close" onclick="closeUpdateDialog()">Để
-                    sau</button>
-                <button class="update-btn update-btn-primary" id="update-btn-primary" onclick="startUpdate()">Tải về và
-                    cài đặt</button>
+                <button class="update-btn update-btn-close" id="update-btn-close" type="button"
+                    onclick="closeUpdateDialog()">Để sau</button>
+                <button class="update-btn update-btn-primary" id="update-btn-primary" type="button"
+                    onclick="startUpdate()">Tải về và cài đặt</button>
             </div>
         </div>
     </div>
 
-    <!-- Toast Container -->
+    <!-- Toast container -->
     <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Confirm Modal (dùng chung cho các hành động phá hủy) -->
-    <div id="confirmOverlay" class="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <!-- Confirm modal -->
+    <div id="confirmOverlay" class="overlay confirm-overlay" role="dialog" aria-modal="true"
+        aria-labelledby="confirmTitle">
         <div class="confirm-card">
             <div class="confirm-title" id="confirmTitle">Xác nhận</div>
             <div class="confirm-msg" id="confirmMsg"></div>
@@ -439,6 +546,20 @@
     </div>
 
     <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+    <script>
+        (function () {
+            var btn = document.getElementById('themeToggle');
+            if (!btn) return;
+            btn.addEventListener('click', function () {
+                var cur = document.documentElement.getAttribute('data-theme');
+                var media = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var isDark = cur ? (cur === 'dark') : !!media;
+                var next = isDark ? 'light' : 'dark';
+                document.documentElement.setAttribute('data-theme', next);
+                try { localStorage.setItem('ts-theme', next); } catch (e) { }
+            });
+        })();
+    </script>
 </body>
 
 </html>
