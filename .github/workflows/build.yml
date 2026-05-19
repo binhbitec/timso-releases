@@ -149,6 +149,37 @@ jobs:
           if-no-files-found: warn
 
   # ══════════════════════════════════════════════════════════════
+  # CLEANUP – Xóa artifacts cũ để không bị đầy quota lưu trữ
+  # ══════════════════════════════════════════════════════════════
+  cleanup-old-artifacts:
+    needs: [build-windows, build-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 🧹 Delete old artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const artifacts = await github.rest.actions.listArtifactsForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100
+            });
+            // Giữ lại 4 artifact mới nhất (1 lần build full), xóa phần còn lại
+            const toDelete = artifacts.data.artifacts.slice(4);
+            console.log(`Tổng: ${artifacts.data.artifacts.length}, xóa: ${toDelete.length}`);
+            for (const artifact of toDelete) {
+              console.log(`Xóa: ${artifact.name} (id=${artifact.id}, created=${artifact.created_at})`);
+              await github.rest.actions.deleteArtifact({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                artifact_id: artifact.id
+              });
+            }
+
+  # ══════════════════════════════════════════════════════════════
   # CREATE RELEASE – Tự động tạo GitHub Release khi push tag
   # ══════════════════════════════════════════════════════════════
   create-release:
