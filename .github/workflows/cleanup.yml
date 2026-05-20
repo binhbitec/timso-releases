@@ -1,0 +1,49 @@
+name: Clean all artifacts
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 🧹 Delete all artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const attempted = new Set();
+            let hasMore = true;
+            let deletedCount = 0;
+
+            while (hasMore) {
+              const response = await github.rest.actions.listArtifactsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100
+              });
+              
+              const artifacts = response.data.artifacts.filter(a => !attempted.has(a.id));
+              if (artifacts.length === 0) {
+                hasMore = false;
+                break;
+              }
+              
+              console.log(`Found ${artifacts.length} un-attempted artifacts.`);
+              for (const artifact of artifacts) {
+                attempted.add(artifact.id);
+                try {
+                  console.log(`Deleting artifact: ${artifact.name} (ID: ${artifact.id}, Size: ${(artifact.size_in_bytes / 1024 / 1024).toFixed(2)} MB)`);
+                  await github.rest.actions.deleteArtifact({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    artifact_id: artifact.id
+                  });
+                  deletedCount++;
+                } catch (err) {
+                  console.error(`Failed to delete artifact ${artifact.id}: ${err.message}`);
+                }
+              }
+            }
+            console.log(`Successfully deleted ${deletedCount} artifacts.`);

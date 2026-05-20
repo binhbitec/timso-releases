@@ -79,14 +79,14 @@ jobs:
         with:
           name: TimSoDienThoai-Windows-Setup
           path: dist/Setup_TimSoDienThoai_Windows*.exe
-          retention-days: 30
+          retention-days: 1
 
       - name: 📤 Upload Windows Portable (thư mục)
         uses: actions/upload-artifact@v4
         with:
           name: TimSoDienThoai-Windows-Portable
           path: dist/TimSoDienThoai/
-          retention-days: 30
+          retention-days: 1
 
   # ══════════════════════════════════════════════════════════════
   # BUILD macOS – Tạo file .app + .dmg
@@ -137,7 +137,7 @@ jobs:
         with:
           name: TimSoDienThoai-macOS
           path: dist/Setup_TimSoDienThoai_macOS*.dmg
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: warn
 
       - name: 📤 Upload macOS App
@@ -145,7 +145,7 @@ jobs:
         with:
           name: TimSoDienThoai-macOS-App
           path: dist/TimSoDienThoai.app/
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: warn
 
   # ══════════════════════════════════════════════════════════════
